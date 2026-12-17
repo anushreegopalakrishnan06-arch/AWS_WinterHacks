@@ -1,0 +1,31 @@
+{
+  "name": "secret-santa-sorted",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run --maxWorkers=1 --minWorkers=1",
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "stress": "node --import tsx stress.ts"
+  },
+  "dependencies": {
+    "@aws-amplify/backend": "^1.25.1",
+    "@aws-amplify/backend-cli": "^1.10.1",
+    "@aws-sdk/client-dynamodb": "^3.1193.0",
+    "@aws-sdk/client-kms": "^3.1193.0",
+    "@aws-sdk/lib-dynamodb": "^3.1193.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "aws-amplify": "^6.22.3",
+    "aws-cdk-lib": "^2.279.0",
+    "constructs": "^10.8.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^2.1.9",
+    "zod": "^3.25.17"
+  }
+}
