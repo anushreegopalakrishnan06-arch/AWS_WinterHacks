@@ -1,0 +1,133 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f8f4e9;
+  color: #124438;
+  font: 16px/1.5 system-ui;
+}
+main {
+  max-width: 590px;
+  margin: auto;
+  padding: 24px 18px 64px;
+  overflow-wrap: anywhere;
+}
+h1,
+h2,
+h3 {
+  font-family: Georgia, serif;
+  line-height: 1.12;
+}
+h1 {
+  font-size: clamp(36px, 7vw, 54px);
+  letter-spacing: -2px;
+}
+h1:before {
+  content: "✳ ";
+  color: #bd3443;
+}
+fieldset {
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+details,
+section,
+main > form {
+  background: #fffefa;
+  border-radius: 18px;
+  padding: 20px;
+  margin: 15px 0;
+  border: 1px solid #dedbcf;
+}
+summary,
+button {
+  font-weight: 700;
+  cursor: pointer;
+}
+label {
+  display: block;
+  margin: 12px 0;
+  font-weight: 600;
+}
+input,
+textarea,
+select,
+button {
+  font: inherit;
+  border-radius: 10px;
+  padding: 11px;
+}
+input,
+textarea,
+select {
+  width: 100%;
+  display: block;
+  color: inherit;
+  border: 1px solid #a7b8ae;
+  background: white;
+}
+button {
+  color: white;
+  background: #125540;
+  border: 0;
+  margin: 4px 5px 4px 0;
+  padding-inline: 17px;
+}
+button:hover {
+  background: #953244;
+}
+button:disabled {
+  opacity: 0.6;
+}
+.row,
+.friend {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+}
+.row label {
+  min-width: 0;
+  text-transform: capitalize;
+}
+.friend {
+  border-bottom: 1px solid #dedbcf;
+  padding: 12px 0;
+}
+.friend button,
+[role="alert"] {
+  color: #982337;
+  background: #ffe6df;
+  padding: 10px;
+  border-radius: 10px;
+}
+aside {
+  text-align: center;
+  padding: 18px;
+}
+img {
+  width: 140px;
+  display: block;
+  margin: auto auto 14px;
+}
+.circle {
+  position: relative;
+  border: 2px dashed #83a388;
+  border-radius: 50%;
+  background: #e3ecda;
+}
+.circle span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 5px;
+  border-radius: 14px;
+  color: white;
+  background: #125540;
+  font-size: 13px;
+}
+strong {
+  user-select: all;
+  letter-spacing: 1px;
+}
