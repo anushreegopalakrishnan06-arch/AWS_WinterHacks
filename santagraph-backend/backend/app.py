@@ -43,6 +43,8 @@ def view(e, uid, reveal=False):
     data = dict(id=e["id"], title=e["title"], budget=e["budget"], revision=e["revision"],
                 host=e["host"] == uid, me=me["key"], wish=me["wish"], state=e["state"],
                 members=[dict(name=m["name"], key=m["key"]) for m in users.values()],
+                purchased=bool(me.get("locked")), notify=bool(me.get("notify")),
+                emailAvailable=bool(os.environ.get("EMAIL_ENABLED") == "true"),
                 changed=bool(target and me["seen"] and me["seen"] != target))
     if data["host"]:
         data["rules"] = e["rules"]
@@ -85,11 +87,24 @@ def run(store, uid, body):
         check(uid in users, "Exchange unavailable", 403)
         if op == "get":
             return view(e, uid)
-        check(body.get("revision") == rev, "Exchange changed. Refresh and retry.", 409)
+        check(type(body.get("revision")) is int and body["revision"] == rev,
+              "Exchange changed. Refresh and retry.", 409)
         if op in ("draw","rules","invite"):
             check(uid == e["host"], "Organizer only", 403)
         keys = {m["key"]:u for u,m in users.items()}
-        if op == "invite":
+        if op == "notify":
+            check(os.environ.get("EMAIL_ENABLED") == "true", "Email disabled")
+            check(type(body.get("enabled")) is bool)
+            users[uid]["notify"] = body["enabled"]
+        elif op == "purchase":
+            check(type(body.get("purchased")) is bool)
+            if body["purchased"]:
+                check(e["state"]=="DRAWN" and users[uid]["seen"]==e["draw"][uid],
+                      "Reveal your current recipient first")
+                users[uid]["locked"] = e["draw"][uid]
+            else:
+                users[uid].pop("locked",None)
+        elif op == "invite":
             check(e["state"] == "OPEN")
             token = secrets.token_urlsafe(24)
             e.update(invite=digest(token), expiry=int(time.time())+604800)
@@ -120,10 +135,18 @@ def run(store, uid, body):
             if op=="draw" or old or e["state"]=="PAUSED":
                 blocked = {(keys[a],keys[b]) for a,b in e["rules"]}
                 result = None
-                if len(users)>=3:
-                    result = repair(old,uid,blocked) if old else solve(users,blocked)
+                # An orphaned purchase blocks publication until its owner releases it.
+                locks = {a:m["locked"] for a,m in users.items() if m.get("locked")}
+                blocked.update((a,b) for a,target in locks.items() for b in users if b!=target)
+                if len(users)>=3 and all(b in users for b in locks.values()):
+                    result = repair(old,uid,blocked) if old else solve(users,blocked,e.get("prior"))
                 if not result and op=="draw":
-                    raise Problem("No valid draw. Relax a restriction and try again.",422)
+                    raise Problem("No valid draw. Review restrictions or purchase locks.",422)
+                if result:
+                    e.pop("prior",None)
+                else:
+                    previous = old or e.get("prior",{})
+                    e["prior"] = {a:b for a,b in previous.items() if a in users and b in users}
                 e.update(draw=result or {}, state="DRAWN" if result else "PAUSED")
                 # Open enrollment after a withdrawal leaves too few people.
                 if len(users)<3:
@@ -152,7 +175,8 @@ class Dynamo:
     def save(self, e, expected):
         args = dict(Item=dict(id=e["id"], revision=e["revision"], data=json.dumps(e,ensure_ascii=False)))
         if expected:
-            args.update(ConditionExpression="revision = :r", ExpressionAttributeValues={":r":expected})
+            args.update(ConditionExpression="#rev = :r", ExpressionAttributeNames={"#rev":"revision"},
+                        ExpressionAttributeValues={":r":expected})
         else:
             args.update(ConditionExpression="attribute_not_exists(id)")
         try:
@@ -176,9 +200,9 @@ db = None
 
 def handler(event, context):
     global db
-    claims = event["requestContext"]["authorizer"]["jwt"]["claims"]
-    if claims.get("token_use")!="access":
-        return {"statusCode":403,"body":"{}"}
+    claims = event.get("requestContext",{}).get("authorizer",{}).get("jwt",{}).get("claims",{})
+    if claims.get("token_use")!="access" or not claims.get("sub"):
+        return {"statusCode":403,"body":'{"error":"Access token required"}'}
     if db is None:
         db = Dynamo()
     code, data = respond(db, claims["sub"],event.get("body") or "{}")
