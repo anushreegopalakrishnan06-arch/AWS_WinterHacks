@@ -3,11 +3,19 @@ Transform: AWS::Serverless-2016-10-31
 Parameters:
   Origin:
     Type: String
-    Description: Amplify HTTPS origin without trailing slash
-    AllowedPattern: 'https://[A-Za-z0-9.-]+'
+    Description: Frontend origin without trailing slash
+    AllowedPattern: 'https://[A-Za-z0-9.-]+|http://localhost:5173'
+    Default: http://localhost:5173
+  Sender:
+    Type: String
+    Default: ''
+    Description: Optional verified SES sender email address
+    AllowedPattern: '^$|[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+'
   Prefix:
     Type: String
     Description: Unique Cognito domain prefix
+Conditions:
+  MailEnabled: !Not [!Equals [!Ref Sender, '']]
 Resources:
   Pool:
     Type: AWS::Cognito::UserPool
@@ -24,6 +32,7 @@ Resources:
     Properties:
       UserPoolId: !Ref Pool
       GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
       AllowedOAuthFlowsUserPoolClient: true
       AllowedOAuthFlows: [code]
       AllowedOAuthScopes: [openid, email]
@@ -35,6 +44,7 @@ Resources:
     Type: AWS::DynamoDB::Table
     Properties:
       BillingMode: PAY_PER_REQUEST
+      StreamSpecification: !If [MailEnabled, {StreamViewType: NEW_AND_OLD_IMAGES}, !Ref 'AWS::NoValue']
       AttributeDefinitions:
         - AttributeName: id
           AttributeType: S
@@ -44,6 +54,10 @@ Resources:
   Api:
     Type: AWS::Serverless::HttpApi
     Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 40
+        ThrottlingRateLimit: 20
+        DetailedMetricsEnabled: false
       CorsConfiguration:
         AllowOrigins: [!Ref Origin]
         AllowMethods: [POST]
@@ -67,6 +81,7 @@ Resources:
       Environment:
         Variables:
           TABLE: !Ref Exchanges
+          EMAIL_ENABLED: !If [MailEnabled, 'true', 'false']
       Policies:
         - Statement:
             - Effect: Allow
@@ -79,7 +94,67 @@ Resources:
             ApiId: !Ref Api
             Path: /api
             Method: POST
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Service}'
+      RetentionInDays: 7
+  Errors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref Service
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+  Notify:
+    Type: AWS::Serverless::Function
+    Condition: MailEnabled
+    Properties:
+      CodeUri: backend/
+      Handler: notifications.handler
+      Runtime: python3.12
+      Timeout: 240
+      Environment:
+        Variables:
+          SENDER: !Ref Sender
+          POOL: !Ref Pool
+          TABLE: !Ref Exchanges
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: cognito-idp:AdminGetUser
+              Resource: !GetAtt Pool.Arn
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt Exchanges.Arn
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*'
+              Condition:
+                StringEquals:
+                  ses:FromAddress: !Ref Sender
+      Events:
+        Changes:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt Exchanges.StreamArn
+            StartingPosition: LATEST
+            BatchSize: 1
+            MaximumRetryAttempts: 2
 Outputs:
+  PoolId:
+    Value: !Ref Pool
+  ServiceName:
+    Value: !Ref Service
+  TableName:
+    Value: !Ref Exchanges
   ApiUrl:
     Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com/api'
   DomainUrl:
