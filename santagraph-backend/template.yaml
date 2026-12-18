@@ -1,0 +1,163 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Parameters:
+  Origin:
+    Type: String
+    Description: Frontend origin without trailing slash
+    AllowedPattern: 'https://[A-Za-z0-9.-]+|http://localhost:5173'
+    Default: http://localhost:5173
+  Sender:
+    Type: String
+    Default: ''
+    Description: Optional verified SES sender email address
+    AllowedPattern: '^$|[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+'
+  Prefix:
+    Type: String
+    Description: Unique Cognito domain prefix
+Conditions:
+  MailEnabled: !Not [!Equals [!Ref Sender, '']]
+Resources:
+  Pool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+  Domain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Ref Prefix
+      UserPoolId: !Ref Pool
+  Client:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Pool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: [!Sub '${Origin}/']
+      LogoutURLs: [!Sub '${Origin}/']
+      PreventUserExistenceErrors: ENABLED
+  Exchanges:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      StreamSpecification: !If [MailEnabled, {StreamViewType: NEW_AND_OLD_IMAGES}, !Ref 'AWS::NoValue']
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 40
+        ThrottlingRateLimit: 20
+        DetailedMetricsEnabled: false
+      CorsConfiguration:
+        AllowOrigins: [!Ref Origin]
+        AllowMethods: [POST]
+        AllowHeaders: [authorization, content-type]
+      Auth:
+        DefaultAuthorizer: Santa
+        Authorizers:
+          Santa:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${Pool}'
+              audience: [!Ref Client]
+  Service:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: app.handler
+      Runtime: python3.12
+      Timeout: 15
+      MemorySize: 512
+      Environment:
+        Variables:
+          TABLE: !Ref Exchanges
+          EMAIL_ENABLED: !If [MailEnabled, 'true', 'false']
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt Exchanges.Arn
+      Events:
+        Post:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /api
+            Method: POST
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Service}'
+      RetentionInDays: 7
+  Errors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref Service
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+  Notify:
+    Type: AWS::Serverless::Function
+    Condition: MailEnabled
+    Properties:
+      CodeUri: backend/
+      Handler: notifications.handler
+      Runtime: python3.12
+      Timeout: 240
+      Environment:
+        Variables:
+          SENDER: !Ref Sender
+          POOL: !Ref Pool
+          TABLE: !Ref Exchanges
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: cognito-idp:AdminGetUser
+              Resource: !GetAtt Pool.Arn
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt Exchanges.Arn
+            - Effect: Allow
+              Action: ses:SendEmail
+              Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*'
+              Condition:
+                StringEquals:
+                  ses:FromAddress: !Ref Sender
+      Events:
+        Changes:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt Exchanges.StreamArn
+            StartingPosition: LATEST
+            BatchSize: 1
+            MaximumRetryAttempts: 2
+Outputs:
+  PoolId:
+    Value: !Ref Pool
+  ServiceName:
+    Value: !Ref Service
+  TableName:
+    Value: !Ref Exchanges
+  ApiUrl:
+    Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com/api'
+  DomainUrl:
+    Value: !Sub 'https://${Prefix}.auth.${AWS::Region}.amazoncognito.com'
+  ClientId:
+    Value: !Ref Client
