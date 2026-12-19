@@ -16,7 +16,7 @@ import {
   roster,
   type Member,
 } from "./model";
-import { drawCycle, splice, type Pair } from "./draw";
+import { drawMatching, splice, type Pair } from "./draw";
 import { seal, unseal, type Vault } from "./seal";
 import { randomInt } from "node:crypto";
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -26,6 +26,7 @@ type Group = ReturnType<typeof newGroup> & {
   members: Member[];
   blocked: Pair[];
   seen: string[];
+  purchased?: string[];
   vault?: Vault;
   redraws: number;
 };
@@ -48,6 +49,7 @@ const schema = z.discriminatedUnion("op", [
     blocked: z.array(z.tuple([uuid, uuid])).max(100),
   }),
   z.object({ op: z.literal("remove"), id: uuid, target: uuid }),
+  z.object({ op: z.literal("purchase"), id: uuid, purchased: z.boolean(), version: z.number().int() }),
   z.object({ op: z.enum(["view", "reveal"]), id: uuid }),
 ]);
 const random = () => randomInt(2 ** 32) / 2 ** 32;
@@ -141,6 +143,8 @@ async function run(user: string, q: z.infer<typeof schema>) {
       active,
       drawn: !!g.vault,
       count: ids.length,
+      version: g.version,
+      purchased: g.purchased?.includes(user) ?? false,
       ...(host
         ? {
             code: g.code,
@@ -177,7 +181,7 @@ async function run(user: string, q: z.infer<typeof schema>) {
     g.blocked = q.blocked;
     let pairs: Pair[];
     try {
-      pairs = drawCycle(ids, g.blocked, random);
+      pairs = drawMatching(ids, g.blocked, random);
     } catch (e) {
       let message = String(e);
       for (const m of g.members)
@@ -185,6 +189,13 @@ async function run(user: string, q: z.infer<typeof schema>) {
       throw new Problem(message);
     }
     g.vault = await seal(id, pairs);
+  } else if (q.op === "purchase") {
+    check(active && opened && g.vault && g.seen.includes(user), "Reveal your current match first");
+    check(q.version === g.version, "Exchange changed. Refresh and try again.");
+    const purchases = new Set(g.purchased);
+    if (q.purchased) purchases.add(user);
+    else purchases.delete(user);
+    g.purchased = [...purchases];
   } else if (q.op === "remove") {
     check(host && ids.includes(q.target));
     g.members = g.members.filter((m) => m.id !== q.target);
@@ -193,13 +204,21 @@ async function run(user: string, q: z.infer<typeof schema>) {
       const old = await unseal(id, g.vault, ids);
       let result;
       try {
-        result = splice(old, q.target, g.blocked, random);
+        const locked = new Set(g.purchased);
+        // Derive restrictions in memory only. Never persist private edges as exclusions.
+        const protectedEdges: Pair[] = [];
+        for (const [giver,recipient] of old)
+          if (locked.has(giver) && giver !== q.target)
+            for (const candidate of ids)
+              if (candidate !== recipient) protectedEdges.push([giver,candidate]);
+        result = splice(old, q.target, [...g.blocked,...protectedEdges], random);
       } catch {
         throw new Problem(
           "Cannot remove without a valid remaining draw. No changes saved.",
         );
       }
       if (result.redraw) g.redraws++;
+      g.purchased = g.purchased?.filter(a => a !== q.target) ?? [];
       const before = new Map(old);
       g.seen = g.seen.filter((a) =>
         result.pairs.some(([x, y]) => x === a && before.get(x) === y),
