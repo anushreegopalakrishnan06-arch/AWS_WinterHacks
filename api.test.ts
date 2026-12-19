@@ -75,6 +75,16 @@ test("host and four members, sealed reveal, private views and direct removal", a
   const status = await call(host, "view", { id });
   expect(status.seen).toBe(4);
   expect(JSON.stringify(status)).not.toContain("private");
+  const buyer = friends[before.findIndex(m => m.name === "Friend 0")];
+  const purchase = async (purchased: boolean, version: number) =>
+    call(buyer,"purchase",{id,purchased,version});
+  expect(await purchase(true,status.version-1)).toHaveProperty("error");
+  expect(await purchase(true,status.version)).toEqual({id});
+  expect(await call(host,"remove",{id,target:friends[0]})).toHaveProperty("error");
+  expect(await call(buyer,"reveal",{id})).toEqual(before[friends.indexOf(buyer)]);
+  const refreshed = await call(buyer,"view",{id});
+  expect(refreshed.purchased).toBe(true);
+  expect(await purchase(false,refreshed.version)).toEqual({id});
   expect(await call(host, "remove", { id, target: friends[0] })).toEqual({
     id,
   });
