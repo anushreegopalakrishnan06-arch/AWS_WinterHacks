@@ -1,13 +1,63 @@
 export type Pair = [string, string];
+
+// Breadth-first alternating paths. Starting from a partial draw after one
+// withdrawal, a shortest path changes the fewest surviving assignments.
+function augment(
+  ids: string[], blocked: Pair[], partial: Pair[], random: () => number,
+): Pair[] {
+  if (ids.length < 2 || new Set(ids).size !== ids.length)
+    throw Error("Need at least two distinct members");
+  const denied = new Set(blocked.map(p => JSON.stringify(p)));
+  const match = new Map(partial);
+  const owner = new Map(partial.map(([g,r]) => [r,g] as const));
+  const shuffled = [...ids];
+  for (let i = ids.length - 1; i > 0; --i) {
+    const j = Math.floor(random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  for (const root of ids) {
+    if (match.has(root)) continue;
+    const queue = [root], from = new Map<string,string>();
+    let free: string | undefined;
+    for (let i = 0; i < queue.length && free === undefined; i++) {
+      const giver = queue[i];
+      for (const r of shuffled) {
+        if (giver === r || from.has(r) || denied.has(JSON.stringify([giver,r]))) continue;
+        from.set(r,giver);
+        const next = owner.get(r);
+        if (next === undefined) { free = r; break; }
+        queue.push(next);
+      }
+    }
+    if (free === undefined)
+      throw Error("No valid draw. Review the exclusions and try again.");
+    while (free !== undefined) {
+      const giver: string = from.get(free)!;
+      const previous: string | undefined = match.get(giver);
+      match.set(giver,free);
+      owner.set(free,giver);
+      free = previous;
+    }
+  }
+  return ids.map(g => [g,match.get(g)!]);
+}
+
+export function drawMatching(ids:string[], blocked:Pair[], random = Math.random) {
+  // Prefer a cycle when possible, but the exchange allows several cycles.
+  try { return drawCycle(ids,blocked,random,16); }
+  catch { return augment(ids,blocked,[],random); }
+}
+
 export function drawCycle(
   members: string[],
   forbiddenPairs: Pair[],
   random = Math.random,
+  attempts = 1000,
 ): Pair[] {
   if (members.length < 2 || new Set(members).size !== members.length)
     throw Error("Need at least two distinct members");
   const blocked = new Set(forbiddenPairs.map((p) => JSON.stringify(p)));
-  for (let attempt = 0; attempt < 1000; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     const a = [...members];
     for (let i = a.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
@@ -45,9 +95,10 @@ export function splice(
   for (const [x, y] of remaining)
     if (x !== g && ok(g, y) && ok(x, r)) return replace(y, x);
   return {
-    pairs: drawCycle(
+    pairs: augment(
       remaining.map((p) => p[0]),
       blocked,
+      remaining.filter(([, recipient]) => recipient !== leave),
       random,
     ),
     redraw: true,

@@ -1,0 +1,46 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Local build and event testing only. No cloud permissions or deployed authorizer.
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Timeout: 25
+    MemorySize: 256
+    Environment:
+      Variables:
+        AWS_EC2_METADATA_DISABLED: 'true'
+        AWS_ENDPOINT_URL_DYNAMODB: http://127.0.0.1:18547
+        AWS_ENDPOINT_URL_KMS: http://127.0.0.1:1
+        TABLE: LocalExchange
+Resources:
+  Exchange:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: amplify/
+      Handler: api.handler
+      Events:
+        ExchangePost:
+          Type: HttpApi
+          Properties:
+            Path: /exchange
+            Method: POST
+            PayloadFormatVersion: '2.0'
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Target: es2022
+        Format: cjs
+        EntryPoints: [api.ts]
+        External: ['@aws-sdk/*']
+  Unlock:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: amplify/
+      Handler: timer.handler
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Target: es2022
+        Format: cjs
+        EntryPoints: [timer.ts]
+        External: ['@aws-sdk/*']
