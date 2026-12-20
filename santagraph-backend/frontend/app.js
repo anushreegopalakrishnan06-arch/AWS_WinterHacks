@@ -10,6 +10,7 @@
     recipient: null,
   };
 
+  const encoder = new TextEncoder();
   const el = (id) => document.getElementById(id);
   const node = (tag, attrs = {}, text = "") => {
     const n = document.createElement(tag);
@@ -59,7 +60,7 @@
     }
     for (const item of list) {
       const row = node("div", { class: "list-item" });
-      row.appendChild(node("span", {}, `${item.title} (${item.id.slice(0, 8)}…)`));
+      row.appendChild(node("span", {}, `🎁 ${item.title} (${item.id.slice(0, 8)}…)`));
       const actions = node("div");
       actions.appendChild(
         node("button", { type: "button", class: "secondary", onclick: () => loadGroup(item.id) }, "Open"),
@@ -70,7 +71,7 @@
   }
 
   async function sha256Base64Url(input) {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+    const digest = await crypto.subtle.digest("SHA-256", encoder.encode(input));
     return btoa(String.fromCharCode(...new Uint8Array(digest)))
       .replace(/\+/g, "-")
       .replace(/\//g, "_")
@@ -85,12 +86,15 @@
 
   async function startCloudSignIn() {
     const verifier = randomString();
+    const oauthState = randomString();
     const challenge = await sha256Base64Url(verifier);
     sessionStorage.setItem("santagraph_pkce", verifier);
+    sessionStorage.setItem("santagraph_state", oauthState);
     const redirect = window.location.origin + "/";
     const url =
       `${cloud.domain}/oauth2/authorize?response_type=code&client_id=${encodeURIComponent(cloud.client)}` +
       `&redirect_uri=${encodeURIComponent(redirect)}&scope=openid+email` +
+      `&state=${encodeURIComponent(oauthState)}` +
       `&code_challenge_method=S256&code_challenge=${encodeURIComponent(challenge)}`;
     window.location.href = url;
   }
@@ -99,8 +103,16 @@
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
     if (!code || !cloud) return;
+    const returnedState = params.get("state");
+    const expectedState = sessionStorage.getItem("santagraph_state");
     const verifier = sessionStorage.getItem("santagraph_pkce");
-    if (!verifier) return;
+    sessionStorage.removeItem("santagraph_state");
+    sessionStorage.removeItem("santagraph_pkce");
+    if (!verifier || !expectedState || returnedState !== expectedState) {
+      window.history.replaceState({}, "", "/");
+      showMsg("error", "Sign-in state verification failed. Please try signing in again.");
+      return;
+    }
     const redirect = window.location.origin + "/";
     const body = new URLSearchParams({
       grant_type: "authorization_code",
@@ -118,9 +130,9 @@
     if (res.ok && data.access_token) {
       state.accessToken = data.access_token;
       sessionStorage.setItem("santagraph_token", data.access_token);
-      sessionStorage.removeItem("santagraph_pkce");
       window.history.replaceState({}, "", "/");
     } else {
+      window.history.replaceState({}, "", "/");
       showMsg("error", "Cognito sign-in failed. Please try again.");
     }
   }
@@ -145,6 +157,24 @@
       throw err;
     }
     return data;
+  }
+
+  async function handleError(err) {
+    if (err && err.status === 409 && state.current) {
+      try {
+        const refreshed = await api("get", { id: state.current.id });
+        state.current = refreshed;
+        if (refreshed.changed || refreshed.state !== "DRAWN") {
+          state.recipient = null;
+        }
+        renderGroup();
+        showMsg("warn-box", `${err.message} Loaded latest revision (${refreshed.revision}) — review and retry.`);
+        return;
+      } catch {
+        // Fall through to normal error message.
+      }
+    }
+    showMsg("error", err.message || String(err));
   }
 
   async function loadGroup(id) {
@@ -172,6 +202,7 @@
     container.classList.remove("hidden");
     container.innerHTML = "";
 
+    const card = node("div", { class: "card" });
     const top = node("div", { class: "toolbar" });
     top.appendChild(
       node("button", {
@@ -187,30 +218,57 @@
       }, "← Exchanges"),
     );
     top.appendChild(
-      node("button", { type: "button", class: "secondary", onclick: () => loadGroup(g.id) }, "Refresh"),
+      node("button", { type: "button", class: "secondary", onclick: () => loadGroup(g.id) }, "↻ Refresh"),
     );
-    container.appendChild(top);
+    card.appendChild(top);
 
-    container.appendChild(node("h2", { style: "margin-top:12px" }, g.title));
-    container.appendChild(node("p", { class: "muted" }, `Budget: INR ${g.budget} · ${g.members.length} members · Rev ${g.revision}`));
+    card.appendChild(node("h2", { style: "margin-top:12px" }, `🎁 ${g.title}`));
+    card.appendChild(node("p", { class: "muted" }, `Budget: INR ${g.budget} · ${g.members.length} members · Rev ${g.revision}`));
 
     const badges = node("div");
     badges.appendChild(node("span", { class: `pill ${g.state === "PAUSED" ? "alert" : ""}` }, g.state));
-    if (g.host) badges.appendChild(node("span", { class: "pill" }, "Organizer"));
-    if (g.purchased) badges.appendChild(node("span", { class: "pill warn" }, "Gift locked"));
-    container.appendChild(badges);
+    if (g.host) badges.appendChild(node("span", { class: "pill" }, "🎅 Organizer"));
+    if (g.purchased) badges.appendChild(node("span", { class: "pill warn" }, "🎁 Gift locked"));
+    card.appendChild(badges);
+
+    if (g.state === "PAUSED") {
+      card.appendChild(
+        node(
+          "div",
+          { class: "warn-box" },
+          "⏸️ Exchange paused after a withdrawal because no valid matching exists right now. " +
+            "The organizer must adjust exclusions (or affected buyers must release orphaned purchase locks) and draw again.",
+        ),
+      );
+    }
 
     if (g.changed) {
-      container.appendChild(
-        node("div", { class: "warn-box" }, "Your recipient changed since your last reveal! Reveal again before buying a gift."),
+      card.appendChild(
+        node("div", { class: "warn-box" }, "⚠️ Your recipient changed since your last reveal! Reveal again before buying a gift."),
       );
     }
 
     if (state.lastToken && g.host && g.state === "OPEN") {
       const box = node("div", { style: "margin:12px 0" });
       box.appendChild(node("p", { class: "muted" }, "Store this Exchange ID & share token privately (only shown right after create/rotate):"));
-      box.appendChild(node("div", { class: "secret-box" }, `ID: ${g.id}\nToken: ${state.lastToken}`));
-      container.appendChild(box);
+      const secretText = `ID: ${g.id}\nToken: ${state.lastToken}`;
+      box.appendChild(node("div", { class: "secret-box" }, secretText));
+      const copyBtn = node("button", {
+        type: "button",
+        class: "pine",
+        style: "margin-top:6px",
+        onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(secretText);
+            copyBtn.textContent = "✓ Copied!";
+            setTimeout(() => (copyBtn.textContent = "Copy ID & Token"), 2000);
+          } catch {
+            showMsg("error", "Could not copy automatically — select the text above manually.");
+          }
+        },
+      }, "Copy ID & Token");
+      box.appendChild(copyBtn);
+      card.appendChild(box);
     }
 
     // Reveal & Purchase section
@@ -227,43 +285,45 @@
               showMsg("", "");
               renderGroup();
             } catch (e) {
-              showMsg("error", e.message);
+              await handleError(e);
             }
           },
-        }, state.recipient ? "Refresh match" : "Reveal my recipient"),
+        }, state.recipient ? "↻ Refresh match" : "🎅 Reveal my recipient"),
       );
       if (state.recipient) {
-        const card = node("div", { class: "ok", style: "margin-top:10px" });
-        card.appendChild(node("strong", {}, `You drew: ${state.recipient.name}`));
-        card.appendChild(node("p", {}, state.recipient.wish ? `Wishlist: ${state.recipient.wish}` : "(No wishlist written yet)"));
-        revealBox.appendChild(card);
+        const mCard = node("div", { class: "match-box" });
+        mCard.appendChild(node("strong", {}, `🎅 You drew: ${state.recipient.name}`));
+        mCard.appendChild(node("p", {}, state.recipient.wish ? `🎁 Wishlist: ${state.recipient.wish}` : "(No wishlist written yet)"));
+        revealBox.appendChild(mCard);
       }
-      container.appendChild(revealBox);
+      card.appendChild(revealBox);
     }
 
     if (g.state === "DRAWN" || g.purchased) {
       const lockBtn = node("button", {
         type: "button",
         class: g.purchased ? "secondary" : "gold",
+        style: "margin-top:10px",
         onclick: async () => {
           try {
             const res = await api("purchase", { id: g.id, revision: g.revision, purchased: !g.purchased });
             state.current = res;
-            showMsg("ok", res.purchased ? "Purchase lock enabled." : "Purchase lock released.");
+            showMsg("ok", res.purchased ? "🎁 Purchase lock enabled." : "Purchase lock released.");
             renderGroup();
           } catch (e) {
-            showMsg("error", e.message);
+            await handleError(e);
           }
         },
-      }, g.purchased ? "Release purchase lock" : "Mark gift purchased");
-      container.appendChild(lockBtn);
+      }, g.purchased ? "🔓 Release purchase lock" : "🎁 Mark gift purchased");
+      card.appendChild(lockBtn);
     }
 
     if (g.emailAvailable) {
-      container.appendChild(
+      card.appendChild(
         node("button", {
           type: "button",
           class: "secondary",
+          style: "margin-top:10px",
           onclick: async () => {
             try {
               const res = await api("notify", { id: g.id, revision: g.revision, enabled: !g.notify });
@@ -271,48 +331,61 @@
               showMsg("ok", res.notify ? "Email change alerts enabled." : "Email change alerts disabled.");
               renderGroup();
             } catch (e) {
-              showMsg("error", e.message);
+              await handleError(e);
             }
           },
         }, g.notify ? "Disable email alerts" : "Enable email alerts"),
       );
     }
 
-    // Wishlist form
+    // Wishlist form with live UTF-8 byte counter
     const wishForm = node("form", {
       style: "margin-top:16px",
       onsubmit: async (ev) => {
         ev.preventDefault();
+        const bytes = encoder.encode(wishInput.value).length;
+        if (bytes > 600) {
+          return showMsg("error", `Wishlist is ${bytes} UTF-8 bytes (max 600 bytes).`);
+        }
         try {
           const res = await api("wish", { id: g.id, revision: g.revision, wish: wishInput.value });
           state.current = res;
-          showMsg("ok", "Wishlist saved.");
+          showMsg("ok", "🎄 Wishlist saved.");
           renderGroup();
         } catch (e) {
-          showMsg("error", e.message);
+          await handleError(e);
         }
       },
     });
-    const wishLabel = node("label", {}, "Your private wishlist (max 600 bytes)");
+    const wishLabel = node("label", {}, "Your private wishlist (max 600 UTF-8 bytes)");
     const wishInput = node("textarea", { rows: "3" });
     wishInput.value = g.wish || "";
+    const byteCounter = node("div", { class: "muted" });
+    const updateBytes = () => {
+      const len = encoder.encode(wishInput.value).length;
+      byteCounter.textContent = `${len} / 600 UTF-8 bytes`;
+      byteCounter.className = len > 600 ? "muted byte-over" : "muted";
+    };
+    wishInput.addEventListener("input", updateBytes);
+    updateBytes();
     wishLabel.appendChild(wishInput);
     wishForm.appendChild(wishLabel);
-    wishForm.appendChild(node("button", { type: "submit" }, "Save wishlist"));
-    container.appendChild(wishForm);
+    wishForm.appendChild(byteCounter);
+    wishForm.appendChild(node("button", { type: "submit", class: "pine", style: "margin-top:6px" }, "Save wishlist"));
+    card.appendChild(wishForm);
 
     // Members
-    container.appendChild(node("h3", { style: "margin-top:18px" }, "Members"));
+    card.appendChild(node("h3", { style: "margin-top:18px" }, "Members"));
     for (const m of g.members) {
       const item = node("div", { class: "list-item" });
-      item.appendChild(node("span", {}, `${m.name}${m.key === g.me ? " (you)" : ""}`));
-      container.appendChild(item);
+      item.appendChild(node("span", {}, `🎄 ${m.name}${m.key === g.me ? " (you)" : ""}`));
+      card.appendChild(item);
     }
 
     // Host controls
     if (g.host) {
-      const hostBox = node("div", { style: "margin-top:18px;border-top:1px solid var(--border);padding-top:14px" });
-      hostBox.appendChild(node("h3", {}, "Organizer controls"));
+      const hostBox = node("div", { style: "margin-top:18px;border-top:1px dashed var(--border);padding-top:14px" });
+      hostBox.appendChild(node("h3", {}, "🎅 Organizer controls"));
       if (g.state === "OPEN") {
         hostBox.appendChild(
           node("button", {
@@ -326,10 +399,10 @@
                 showMsg("ok", "Invite token rotated.");
                 renderGroup();
               } catch (e) {
-                showMsg("error", e.message);
+                await handleError(e);
               }
             },
-          }, "Rotate invite token"),
+          }, "↻ Rotate invite token"),
         );
       }
 
@@ -363,10 +436,10 @@
                 showMsg("ok", "Exclusion added.");
                 renderGroup();
               } catch (e) {
-                showMsg("error", e.message);
+                await handleError(e);
               }
             },
-          }, "Add exclusion"),
+          }, "+ Add exclusion"),
         );
         hostBox.appendChild(rulesBox);
 
@@ -385,7 +458,7 @@
                     state.current = await api("rules", { id: g.id, revision: g.revision, rules: nextRules });
                     renderGroup();
                   } catch (e) {
-                    showMsg("error", e.message);
+                    await handleError(e);
                   }
                 },
               }, "Remove"),
@@ -402,18 +475,18 @@
               try {
                 state.current = await api("draw", { id: g.id, revision: g.revision });
                 state.lastToken = "";
-                showMsg("ok", "Names drawn with minimum-change Hungarian matching!");
+                showMsg("ok", "🎅 Names drawn with minimum-change Hungarian matching!");
                 renderGroup();
               } catch (e) {
-                showMsg("error", e.message);
+                await handleError(e);
               }
             },
-          }, "Draw names"),
+          }, "🎄 Draw names"),
         );
       }
-      container.appendChild(hostBox);
+      card.appendChild(hostBox);
     } else {
-      const leaveBox = node("div", { style: "margin-top:18px;border-top:1px solid var(--border);padding-top:12px" });
+      const leaveBox = node("div", { style: "margin-top:18px;border-top:1px dashed var(--border);padding-top:12px" });
       leaveBox.appendChild(
         node("button", {
           type: "button",
@@ -428,13 +501,15 @@
               showMsg("ok", "You left the exchange.");
               renderGroup();
             } catch (e) {
-              showMsg("error", e.message);
+              await handleError(e);
             }
           },
         }, "Leave exchange"),
       );
-      container.appendChild(leaveBox);
+      card.appendChild(leaveBox);
     }
+
+    container.appendChild(card);
   }
 
   async function init() {
@@ -444,7 +519,7 @@
       await handleCloudCallback();
       const updateCloudUI = () => {
         const signedIn = Boolean(state.accessToken);
-        el("cloudStatus").textContent = signedIn ? "Signed in with Cognito" : "Not signed in";
+        el("cloudStatus").textContent = signedIn ? "🔒 Signed in with Cognito" : "Not signed in";
         el("signInBtn").classList.toggle("hidden", signedIn);
         el("signOutBtn").classList.toggle("hidden", !signedIn);
       };
