@@ -50,6 +50,14 @@ test("bounded failure", () => {
     drawCycle(["a", "b"], [["a", "b"]], () => {
       n++;
       return 0;
+    }, 25),
+  ).toThrow("25 attempts");
+  expect(n).toBe(25);
+  n = 0;
+  expect(() =>
+    drawCycle(["a", "b"], [["a", "b"]], () => {
+      n++;
+      return 0;
     }),
   ).toThrow("a → b");
   expect(n).toBe(1000);

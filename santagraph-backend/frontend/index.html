@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>SantaGraph — Secret Santa</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>SantaGraph</h1>
+      <div id="modeBanner" class="banner">Loading…</div>
+      <div id="messages"></div>
+
+      <section id="authCard" class="card">
+        <div id="localAuth" class="hidden">
+          <div class="row">
+            <label>
+              Local Demo Identity (X-Demo)
+              <input id="demoUser" placeholder="maya" pattern="[a-zA-Z0-9-]{1,64}" />
+            </label>
+            <button id="saveDemoUser" type="button">Use Identity</button>
+          </div>
+          <p class="muted">
+            Fictional local identities only (e.g. <code>maya</code>, <code>dev</code>,
+            <code>priya</code>, <code>sam</code>). Never accepted by AWS Lambda.
+          </p>
+        </div>
+        <div id="cloudAuth" class="hidden">
+          <div class="toolbar">
+            <span id="cloudStatus" class="muted">Not signed in</span>
+            <div>
+              <button id="signInBtn" type="button">Sign in with Cognito</button>
+              <button id="signOutBtn" type="button" class="secondary hidden">Sign out</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="homeView" class="card">
+        <div class="toolbar">
+          <h2>Exchanges</h2>
+          <button id="clearSavedBtn" type="button" class="secondary">Clear saved list</button>
+        </div>
+        <div id="savedList"></div>
+
+        <details style="margin-top:12px" open>
+          <summary><strong>Create an exchange</strong></summary>
+          <form id="createForm">
+            <div class="row">
+              <label>Exchange title <input name="title" required maxlength="100" placeholder="Friendsmas 2026" /></label>
+              <label>Your display name <input name="name" required maxlength="60" placeholder="Maya" /></label>
+              <label>Budget (whole INR) <input name="budget" type="number" min="1" max="1000000" required value="750" /></label>
+            </div>
+            <button type="submit">Create exchange</button>
+          </form>
+        </details>
+
+        <details style="margin-top:12px">
+          <summary><strong>Join an exchange</strong></summary>
+          <form id="joinForm">
+            <div class="row">
+              <label>Exchange ID <input name="id" required placeholder="24-char hex ID" /></label>
+              <label>Invite token <input name="token" required placeholder="Share token from host" /></label>
+              <label>Your display name <input name="name" required maxlength="60" placeholder="Dev" /></label>
+            </div>
+            <button type="submit">Join exchange</button>
+          </form>
+        </details>
+      </section>
+
+      <section id="groupView" class="hidden"></section>
+    </main>
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

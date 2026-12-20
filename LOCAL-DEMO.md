@@ -8,7 +8,7 @@ Open http://127.0.0.1:5173 in separate tabs. Each tab has its own demo session. 
 2. Exclude Maya from giving to Dev, then draw. Reveal opens one minute after server startup. Click Refresh after the countdown.
 3. Sign in on another tab as maya@test.local, dev@test.local, sam@test.local or priya@test.local with demo1234. Open the exchange and reveal your recipient.
 4. Remove Maya from the organizer tab. Refresh each participant view before revealing again. Previously displayed information cannot be recalled. This scenario needs only one changed assignment.
-5. To test the purchase API and optimization run npm test. The existing frontend does not expose purchase buttons. Use Start-Demo.cmd --test for the HTTP flow, which advances the test clock and exits.
+5. The UI exposes **Mark gift purchased (lock match)** / **Release purchase lock**, self-wishlist editing, invite code copy/rotation, and participant **Leave group**. Use `Start-Demo.cmd --test` for the automated HTTP flow (which advances the test clock and exits) or `npm test` for unit/API tests.
 
 ## What runs
 

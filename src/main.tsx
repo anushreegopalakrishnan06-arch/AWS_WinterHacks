@@ -1,6 +1,5 @@
-import React from "react";
-import { createRoot } from "react-dom/client";
 import { useState, useEffect } from "react";
+import { createRoot } from "react-dom/client";
 import { Amplify } from "aws-amplify";
 import {
   signUp,
@@ -9,9 +8,13 @@ import {
   confirmSignUp,
   fetchAuthSession,
 } from "aws-amplify/auth";
+import "./style.css";
+import { warnings, type Budget } from "./budget";
+
 const env = import.meta.env;
-const configured = env.VITE_POOL_ID && env.VITE_CLIENT_ID && env.VITE_API;
-if (configured)
+const configured = Boolean(env.VITE_POOL_ID && env.VITE_CLIENT_ID && env.VITE_API);
+
+if (configured) {
   Amplify.configure({
     Auth: {
       Cognito: {
@@ -20,120 +23,61 @@ if (configured)
       },
     },
   });
-function App() {
-  const [mode, set] = useState("Sign in"),
-    [email, E] = useState(""),
-    [error, err] = useState("");
-  useEffect(() => {
-    if (configured)
-      fetchAuthSession()
-        .then((s) => {
-          if (s.tokens) set("Home");
-        })
-        .catch((e) => err(e.message));
-  }, []);
-  if (!configured)
-    return (
-      <p>Connect Cognito and the API using .env.example to get started.</p>
-    );
-  if (mode === "Home")
-    return (
-      <>
-        <button
-          onClick={() =>
-            signOut()
-              .then(() => set("Sign in"))
-              .catch((e) => err(e.message))
-          }
-        >
-          Sign out
-        </button>
-        <Home />
-      </>
-    );
-  return (
-    <form
-      onSubmit={async (e) => {
-        e.preventDefault();
-        const password = String(new FormData(e.currentTarget).get("secret")),
-          username = email.trim();
-        err("");
-        try {
-          if (mode === "Sign up") {
-            const r = await signUp({
-              username,
-              password,
-              options: { userAttributes: { email: username } },
-            });
-            set(r.isSignUpComplete ? "Sign in" : "Verify email");
-          } else if (mode === "Verify email") {
-            await confirmSignUp({ username, confirmationCode: password });
-            set("Sign in");
-          } else {
-            const r = await signIn({ username, password });
-            if (r.isSignedIn) set("Home");
-            else if (r.nextStep.signInStep === "CONFIRM_SIGN_UP")
-              set("Verify email");
-            else err(r.nextStep.signInStep);
-          }
-        } catch (e) {
-          err(String(e));
-        }
-      }}
-    >
-      <h2>{mode}</h2>
-      <label>
-        Email
-        <input
-          required
-          type="email"
-          value={email}
-          onChange={(e) => E(e.target.value)}
-        />
-      </label>
-      <label>
-        {mode === "Verify email" ? "Code from your email" : "Password"}
-        <input
-          key={mode}
-          name="secret"
-          required
-          type={mode === "Verify email" ? "text" : "password"}
-        />
-      </label>
-      <p role="alert">{error}</p>
-      <button>{mode}</button>{" "}
-      <button
-        type="button"
-        onClick={() => {
-          err("");
-          set(mode === "Sign in" ? "Sign up" : "Sign in");
-        }}
-      >
-        {mode === "Sign in" ? "Sign up" : "Sign in"}
-      </button>
-    </form>
-  );
 }
-import "./style.css";
-import { warnings, type Budget } from "./budget";
+
 type Friend = { name: string; id: string; budget: Budget; filled: boolean };
+type GroupSummary = { id: string; name: string };
 type Group = {
   id: string;
   name: string;
   budget: Budget;
   count: number;
   active: boolean;
+  host?: boolean;
   drawn: boolean;
   opened: boolean;
   revealAt: number;
+  version: number;
+  hasRevealed?: boolean;
+  matchChanged?: boolean;
+  purchased?: boolean;
+  myWishlist?: string[];
   code?: string;
   roster?: Friend[];
+  blocked?: [string, string][];
   seen?: number;
   redraws?: number;
 };
 type Match = { name: string; wishlist: string[] };
-const amount = (b: Budget) => b.currency + " " + b.min + "–" + b.max;
-const gobbo = <img src="/gobbo.svg" alt="Gobbo the Christmas goblin" />;
+
+const amount = (b: Budget) => `${b.currency} ${b.min}–${b.max}`;
+const gobbo = (
+  <img className="gobbo" src="/gobbo.svg" alt="Gobbo the Christmas goblin" />
+);
+
+function defaultRevealLocal(minutesAhead = 5) {
+  const d = new Date(Date.now() + minutesAhead * 60_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours(),
+  )}:${pad(d.getMinutes())}`;
+}
+
+function formatCountdown(seconds: number) {
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor(seconds / 3600) % 24;
+  const m = Math.floor(seconds / 60) % 60;
+  const s = seconds % 60;
+  return `${d ? d + "d " : ""}${h}h ${m}m ${s}s`;
+}
+
+function parseWishlist(raw: string) {
+  return raw
+    .split("\n")
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
 async function request<T>(op: string, data: object = {}): Promise<T> {
   const token = (await fetchAuthSession()).tokens?.accessToken;
   if (!token) throw Error("Please sign in again");
@@ -145,53 +89,271 @@ async function request<T>(op: string, data: object = {}): Promise<T> {
     },
     body: JSON.stringify({ op, ...data }),
   });
-  const result = await r.json();
-  if (!r.ok) throw Error(result.error || "Could not connect");
-  return result;
+  const text = await r.text();
+  let result: { error?: string } & Record<string, unknown> = {};
+  if (text) {
+    try {
+      result = JSON.parse(text);
+    } catch {
+      throw Error(`Unexpected server response (${r.status}).`);
+    }
+  }
+  if (!r.ok) throw Error(result.error || `Request failed (${r.status}).`);
+  return result as T;
 }
+
+function App() {
+  const [mode, setMode] = useState<"Sign in" | "Sign up" | "Verify email" | "Home">("Sign in");
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (configured) {
+      fetchAuthSession()
+        .then((s) => {
+          if (s.tokens) setMode("Home");
+        })
+        .catch((e) => setError(String(e)));
+    }
+  }, []);
+
+  if (!configured) {
+    return (
+      <section className="card">
+        <h2>Connect your AWS backend</h2>
+        <p className="muted">
+          Set the Cognito and API Gateway values in <code>.env.local</code> (see{" "}
+          <code>.env.example</code>) and restart Vite.
+        </p>
+        <pre className="code-block">
+          {`VITE_POOL_ID=ap-south-1_XXXXXXXXX\nVITE_CLIENT_ID=xxxxxxxxxxxxxxxxxxxxxxxxxx\nVITE_API=https://xxxx.execute-api.ap-south-1.amazonaws.com/exchange`}
+        </pre>
+        <p className="muted">
+          To run locally without AWS credentials using DynamoDB Local, execute{" "}
+          <code>Start-Demo.cmd</code> on Windows.
+        </p>
+      </section>
+    );
+  }
+
+  if (mode === "Home") {
+    return (
+      <>
+        <div className="toolbar" style={{ marginBottom: 8 }}>
+          <span className="pill">Signed in securely</span>
+          <button
+            className="secondary"
+            onClick={() =>
+              signOut()
+                .then(() => setMode("Sign in"))
+                .catch((e) => setError(String(e)))
+            }
+          >
+            Sign out
+          </button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        <Home />
+      </>
+    );
+  }
+
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const password = String(new FormData(e.currentTarget).get("secret"));
+        const username = email.trim();
+        setError("");
+        try {
+          if (mode === "Sign up") {
+            const r = await signUp({
+              username,
+              password,
+              options: { userAttributes: { email: username } },
+            });
+            setMode(r.isSignUpComplete ? "Sign in" : "Verify email");
+          } else if (mode === "Verify email") {
+            await confirmSignUp({ username, confirmationCode: password });
+            setMode("Sign in");
+          } else {
+            const r = await signIn({ username, password });
+            if (r.isSignedIn) setMode("Home");
+            else if (r.nextStep.signInStep === "CONFIRM_SIGN_UP")
+              setMode("Verify email");
+            else setError(r.nextStep.signInStep);
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      }}
+    >
+      <div className="auth-tabs">
+        <button
+          type="button"
+          className={mode === "Sign in" ? "" : "secondary"}
+          onClick={() => {
+            setError("");
+            setMode("Sign in");
+          }}
+        >
+          Sign in
+        </button>
+        <button
+          type="button"
+          className={mode === "Sign up" ? "" : "secondary"}
+          onClick={() => {
+            setError("");
+            setMode("Sign up");
+          }}
+        >
+          Create account
+        </button>
+      </div>
+      <h2>{mode}</h2>
+      <label>
+        Email
+        <input
+          required
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+      </label>
+      <label>
+        {mode === "Verify email" ? "Verification code from email" : "Password"}
+        <input
+          key={mode}
+          name="secret"
+          required
+          autoComplete={
+            mode === "Verify email"
+              ? "one-time-code"
+              : mode === "Sign up"
+                ? "new-password"
+                : "current-password"
+          }
+          type={mode === "Verify email" ? "text" : "password"}
+        />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <button>{mode}</button>
+    </form>
+  );
+}
+
 function Home() {
-  const [groups, list] = useState<Group[]>([]),
-    [g, view] = useState<Group>(),
-    [match, reveal] = useState<Match>(),
-    [blocked, block] = useState<string[][]>([]),
-    [busy, wait] = useState(""),
-    [error, err] = useState(""),
-    [removed, notice] = useState(false),
-    [now, tick] = useState(Date.now());
+  const [groups, setGroups] = useState<GroupSummary[]>([]);
+  const [g, setGroup] = useState<Group>();
+  const [match, setMatch] = useState<Match>();
+  const [blocked, setBlocked] = useState<[string, string][]>([]);
+  const [giver, setGiver] = useState("");
+  const [receiver, setReceiver] = useState("");
+  const [wishDraft, setWishDraft] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [now, setNow] = useState(Date.now());
+
+  function syncGroup(next: Group) {
+    setGroup(next);
+    if (next.myWishlist) setWishDraft(next.myWishlist.join("\n"));
+    if (next.roster && next.roster.length >= 2) {
+      const ids = new Set(next.roster.map((m) => m.id));
+      setGiver((prev) => (prev && ids.has(prev) ? prev : next.roster![0].id));
+      setReceiver((prev) => {
+        if (prev && ids.has(prev)) return prev;
+        return next.roster![1].id;
+      });
+    } else {
+      setGiver("");
+      setReceiver("");
+    }
+  }
+
   async function run(op: string, data: object = {}) {
-    wait(op);
-    err("");
+    setBusy(op);
+    setError("");
+    if (op !== "view") setNotice("");
     try {
       if (op === "list") {
-        view(undefined);
-        list(await request<Group[]>("list"));
-        block([]);
-        notice(false);
-      } else if (op === "reveal") reveal(await request<Match>(op, data));
-      else {
-        reveal(undefined);
-        const { id } =
+        setGroup(undefined);
+        setMatch(undefined);
+        setGroups(await request<GroupSummary[]>("list"));
+        setBlocked([]);
+      } else if (op === "reveal") {
+        const revealed = await request<Match>(op, data);
+        setMatch(revealed);
+        const { id } = data as { id: string };
+        syncGroup(await request<Group>("view", { id }));
+      } else if (op === "purchase") {
+        const res = await request<{ id: string }>(op, data);
+        const refreshed = await request<Group>("view", { id: res.id });
+        syncGroup(refreshed);
+        setNotice(
+          (data as { purchased: boolean }).purchased
+            ? "Gift marked as purchased. Your match is now locked against dropout reassignment."
+            : "Purchase lock released.",
+        );
+      } else if (op === "wishlist") {
+        const res = await request<{ id: string }>(op, data);
+        syncGroup(await request<Group>("view", { id: res.id }));
+        setNotice("Your private wishlist has been updated.");
+      } else if (op === "rotateCode") {
+        const res = await request<{ id: string; code: string }>(op, data);
+        syncGroup(await request<Group>("view", { id: res.id }));
+        setNotice(`New invite code generated: ${res.code}`);
+      } else if (op === "leave") {
+        await request<{ id: string; left: boolean }>(op, data);
+        setGroup(undefined);
+        setMatch(undefined);
+        setBlocked([]);
+        setGroups(await request<GroupSummary[]>("list"));
+        setNotice("You have left the exchange.");
+      } else {
+        if (op !== "view") setMatch(undefined);
+        const res =
           op === "view"
             ? (data as { id: string })
             : await request<{ id: string }>(op, data);
         if (op === "remove") {
-          notice(true);
-          block([]);
+          setBlocked([]);
+          setMatch(undefined);
+          setNotice(
+            "Member removed. Remaining matches stay sealed and unchanged wherever possible.",
+          );
         }
-        view(await request<Group>("view", { id }));
+        if (op === "draw") {
+          setNotice("Names drawn and sealed with AES-256-GCM!");
+        }
+        if (op === "view") setMatch(undefined);
+        syncGroup(await request<Group>("view", { id: res.id }));
       }
     } catch (e) {
-      err(String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      // If a version conflict occurred during purchase, refresh state automatically.
+      if (op === "purchase" && g) {
+        try {
+          syncGroup(await request<Group>("view", { id: g.id }));
+        } catch {
+          // Keep original error visible.
+        }
+      }
     } finally {
-      wait("");
+      setBusy("");
     }
   }
+
   useEffect(() => {
     void run("list");
   }, []);
+
   useEffect(() => {
     if (!g || g.opened) return;
-    const timer = setInterval(() => tick(Date.now()), 1000);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     const poll = setInterval(() => {
       if (Date.now() >= g.revealAt && !busy) void run("view", { id: g.id });
     }, 15000);
@@ -200,174 +362,418 @@ function Home() {
       clearInterval(poll);
     };
   }, [g, busy]);
-  function form(join: boolean) {
+
+  function renderForm(isJoin: boolean) {
     return (
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          const f = new FormData(e.currentTarget),
-            value = (key: string) => String(f.get(key)).trim();
+          const f = new FormData(e.currentTarget);
+          const value = (key: string) => String(f.get(key) ?? "").trim();
           const input = {
             name: value("name"),
             budget: {
-              currency: value("currency"),
-              min: +value("min"),
-              max: +value("max"),
+              currency: value("currency").toUpperCase(),
+              min: Number(value("min")),
+              max: Number(value("max")),
             },
           };
-          if (join)
+          if (isJoin) {
             void run("join", {
-              code: value("code"),
+              code: value("code").toUpperCase(),
               input: {
                 ...input,
-                wishlist: value("items")
-                  .split("\n")
-                  .map((x) => x.trim())
-                  .filter(Boolean),
+                wishlist: parseWishlist(value("items")),
               },
             });
-          else
+          } else {
+            const revealAt = new Date(value("date")).getTime();
+            if (!Number.isFinite(revealAt)) {
+              setError("Please pick a valid reveal date and time.");
+              return;
+            }
             void run("create", {
-              input: { ...input, revealAt: new Date(value("date")).getTime() },
+              input: { ...input, revealAt },
             });
+          }
         }}
       >
-        {join && (
+        {isJoin && (
           <label>
-            Join code
-            <input required name="code" />
+            Invite code
+            <input
+              required
+              name="code"
+              placeholder="16-character code from your host"
+              style={{ textTransform: "uppercase" }}
+            />
           </label>
         )}
         <label>
-          {join ? "Your name" : "Group name"}
+          {isJoin ? "Your display name" : "Group name"}
           <input name="name" required maxLength={60} />
         </label>
         <div className="row">
-          {["min", "max", "currency"].map((k) => (
-            <label key={k}>
-              {k}
-              <input
-                required
-                name={k}
-                type={k === "currency" ? "text" : "number"}
-                placeholder={k === "currency" ? "USD" : "0"}
-                min="0"
-                step=".01"
-                maxLength={3}
-              />
-            </label>
-          ))}
+          <label>
+            Min budget
+            <input
+              required
+              name="min"
+              type="number"
+              placeholder="300"
+              min="0"
+              step="0.01"
+            />
+          </label>
+          <label>
+            Max budget
+            <input
+              required
+              name="max"
+              type="number"
+              placeholder="750"
+              min="0"
+              step="0.01"
+            />
+          </label>
+          <label>
+            Currency
+            <input
+              required
+              name="currency"
+              type="text"
+              placeholder="INR"
+              defaultValue="INR"
+              maxLength={3}
+              minLength={3}
+              style={{ textTransform: "uppercase" }}
+            />
+          </label>
         </div>
-        {join ? (
+        {isJoin ? (
           <label>
             Private wishlist · 3–5 items, one per line
-            <textarea name="items" required rows={5} />
+            <textarea
+              name="items"
+              required
+              rows={4}
+              placeholder={"Warm wool scarf\nHardcover novel\nCeramic mug"}
+            />
           </label>
         ) : (
           <label>
             Reveal time · your local time
-            <input required name="date" type="datetime-local" />
+            <input
+              required
+              name="date"
+              type="datetime-local"
+              defaultValue={defaultRevealLocal(5)}
+            />
           </label>
         )}
-        <button>{join ? "Join group" : "Create group"}</button>
+        <button>{isJoin ? "Join group" : "Create group"}</button>
       </form>
     );
   }
-  const left = g ? Math.max(0, Math.ceil((g.revealAt - now) / 1000)) : 0;
+
+  async function copyCode(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Could not copy automatically — select the code manually.");
+    }
+  }
+
+  const secondsLeft = g ? Math.max(0, Math.ceil((g.revealAt - now) / 1000)) : 0;
+  const readyCount = g?.roster ? g.roster.filter((m) => m.filled).length : 0;
+  const wishlistItems = parseWishlist(wishDraft);
+
   return (
-    <fieldset disabled={!!busy}>
-      {busy === "draw" && <aside>{gobbo}Gobbo is drawing names…</aside>}
+    <fieldset disabled={Boolean(busy)}>
+      {busy === "draw" && (
+        <section className="card">
+          <aside>
+            {gobbo}
+            <strong>Gobbo is sealing the matches…</strong>
+          </aside>
+        </section>
+      )}
       {error && <p role="alert">{error}</p>}
+      {notice && <p className="notice ok">{notice}</p>}
+
       {!g ? (
         <>
-          <h2>Your exchanges</h2>
-          {groups.length
-            ? groups.map((x) => (
-                <button key={x.id} onClick={() => run("view", { id: x.id })}>
-                  {x.name} →
-                </button>
-              ))
-            : !busy && <aside>{gobbo}No groups yet, Gobbo is waiting</aside>}
-          <details>
+          <section>
+            <h2>Your exchanges</h2>
+            {groups.length ? (
+              <div className="group-grid">
+                {groups.map((x) => (
+                  <button
+                    key={x.id}
+                    className="group-btn"
+                    onClick={() => run("view", { id: x.id })}
+                  >
+                    <span>{x.name}</span>
+                    <span>Open →</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              !busy && (
+                <aside>
+                  {gobbo}
+                  <p className="muted">
+                    No groups yet. Create one or join using a friend’s invite code.
+                  </p>
+                </aside>
+              )
+            )}
+          </section>
+          <details open={groups.length === 0}>
             <summary>Create a group</summary>
-            {form(false)}
+            {renderForm(false)}
           </details>
           <details>
             <summary>Join with a code</summary>
-            {form(true)}
+            {renderForm(true)}
           </details>
         </>
       ) : (
         <>
-          <button onClick={() => run("list")}>← Groups</button>
-          <button onClick={() => run("view", { id: g.id })}>Refresh</button>
-          <h2>{g.name}</h2>
-          <p>
-            {amount(g.budget)} · {g.count} friends
-          </p>
+          <div className="toolbar">
+            <button className="secondary" onClick={() => run("list")}>
+              ← Groups
+            </button>
+            <button
+              className="secondary"
+              onClick={() => run("view", { id: g.id })}
+            >
+              {busy === "view" ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+
           <section>
-            Reveal · {new Date(g.revealAt).toLocaleString()}
-            <h3>
-              {g.opened
-                ? "Reveal time!"
-                : left
-                  ? Math.floor(left / 86400) +
-                    "d " +
-                    (Math.floor(left / 3600) % 24) +
-                    "h " +
-                    (Math.floor(left / 60) % 60) +
-                    "m " +
-                    (left % 60) +
-                    "s"
-                  : "Waiting for the next minute check…"}
-            </h3>
-            {g.active && g.drawn && g.opened && !match && (
-              <button onClick={() => run("reveal", { id: g.id })}>
-                Reveal my match
-              </button>
+            <h2>{g.name}</h2>
+            <p className="muted" style={{ margin: "0 0 8px" }}>
+              Budget: {amount(g.budget)} · {g.count} friend
+              {g.count === 1 ? "" : "s"}
+            </p>
+            <div className="pills">
+              <span className="pill">
+                {g.drawn ? "Draw sealed" : "Waiting for draw"}
+              </span>
+              <span className={`pill ${g.opened ? "" : "gold"}`}>
+                {g.opened ? "Reveal open" : "Locked until reveal"}
+              </span>
+              {g.host && <span className="pill">Organizer</span>}
+              {g.active && g.purchased && (
+                <span className="pill gold">Gift locked</span>
+              )}
+              {g.active && g.hasRevealed && !g.purchased && (
+                <span className="pill">Match viewed</span>
+              )}
+            </div>
+
+            {g.matchChanged && (
+              <p className="notice warn">
+                Your match changed after a group update. Please reveal again and
+                check your recipient before buying a gift!
+              </p>
             )}
+
+            <div className="countdown">
+              <span className="muted">
+                Reveal time · {new Date(g.revealAt).toLocaleString()}
+              </span>
+              <h3>
+                {g.opened
+                  ? "Reveal time!"
+                  : secondsLeft
+                    ? formatCountdown(secondsLeft)
+                    : "Waiting for the next minute check…"}
+              </h3>
+            </div>
+
+            {g.active && g.drawn && g.opened && !match && (
+              <div style={{ textAlign: "center", marginTop: 12 }}>
+                <button onClick={() => run("reveal", { id: g.id })}>
+                  {g.hasRevealed ? "View my match again" : "Reveal my match"}
+                </button>
+              </div>
+            )}
+
             {match && (
-              <aside>
+              <div className="match-card">
                 {gobbo}
                 <h2>You drew {match.name}!</h2>
-                {match.wishlist.map((x, i) => (
-                  <p key={i}>{x}</p>
-                ))}
-              </aside>
+                <p className="muted">Private wishlist (only visible to you)</p>
+                <ul className="match-list">
+                  {match.wishlist.map((item, i) => (
+                    <li key={i}>{item}</li>
+                  ))}
+                </ul>
+                <p className="muted">
+                  {g.purchased
+                    ? "Your gift is marked purchased. This match is locked if someone else leaves."
+                    : "Once you buy the gift, lock it below so a dropout won't reassign you."}
+                </p>
+                <button
+                  className={g.purchased ? "secondary" : "gold"}
+                  onClick={() =>
+                    run("purchase", {
+                      id: g.id,
+                      purchased: !g.purchased,
+                      version: g.version,
+                    })
+                  }
+                >
+                  {g.purchased
+                    ? "Release purchase lock"
+                    : "Mark gift purchased (lock match)"}
+                </button>
+              </div>
             )}
-            {!g.drawn && <p>Waiting for the draw</p>}
+
+            {g.active && g.drawn && g.opened && !match && g.purchased && (
+              <div className="notice warn">
+                You have marked your gift as purchased (match protected).{" "}
+                <button
+                  className="secondary"
+                  style={{ marginLeft: 8 }}
+                  onClick={() =>
+                    run("purchase", {
+                      id: g.id,
+                      purchased: false,
+                      version: g.version,
+                    })
+                  }
+                >
+                  Release purchase lock
+                </button>
+              </div>
+            )}
+
+            {!g.drawn && (
+              <p className="muted" style={{ marginTop: 10 }}>
+                Waiting for the organizer to draw names.
+              </p>
+            )}
           </section>
+
+          {g.active && g.myWishlist && (
+            <details>
+              <summary>Your private wishlist ({g.myWishlist.length} items)</summary>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const items = parseWishlist(wishDraft);
+                  if (items.length < 3 || items.length > 5) {
+                    setError("Please list between 3 and 5 items (one per line).");
+                    return;
+                  }
+                  void run("wishlist", { id: g.id, wishlist: items });
+                }}
+              >
+                <label>
+                  Update your wishlist · 3–5 items, one per line
+                  <textarea
+                    rows={5}
+                    value={wishDraft}
+                    onChange={(e) => setWishDraft(e.target.value)}
+                    required
+                  />
+                </label>
+                <p className="muted">
+                  {wishlistItems.length} / 5 items · Only your Secret Santa sees
+                  this after reveal.
+                </p>
+                <button>Save wishlist</button>
+              </form>
+            </details>
+          )}
+
           {g.roster && (
-            <>
-              {!g.drawn && (
-                <p>
-                  Share code <strong>{g.code}</strong>
-                  {!g.active &&
-                    " · Join with this code from Groups to play too."}
+            <section>
+              <h3>Organizer dashboard</h3>
+
+              {!g.drawn && g.code && (
+                <div className="code-bar">
+                  <div>
+                    <div className="muted">Invite code</div>
+                    <strong className="invite-code">{g.code}</strong>
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => copyCode(g.code!)}
+                    >
+                      {copied ? "Copied!" : "Copy code"}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        if (
+                          confirm(
+                            "Rotate the invite code? The previous code will stop working.",
+                          )
+                        )
+                          void run("rotateCode", { id: g.id });
+                      }}
+                    >
+                      Rotate
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!g.drawn && !g.active && (
+                <p className="muted">
+                  Want to participate too? Go back to Groups and join using this
+                  invite code.
                 </p>
               )}
-              {removed && (
-                <aside>
-                  {gobbo}Member removed. {g.drawn ? "Matches are sealed." : ""}
-                </aside>
-              )}
-              {!!g.redraws && (
-                <p>Organizer only · Full redraws recorded: {g.redraws}</p>
-              )}
-              {g.drawn && (
-                <p>
-                  {g.seen} of {g.count} have seen their match.
-                </p>
-              )}
+
+              <div className="stats">
+                <div className="stat">
+                  <strong>{g.count}</strong>
+                  <span>Participants</span>
+                </div>
+                <div className="stat">
+                  <strong>
+                    {readyCount}/{g.count}
+                  </strong>
+                  <span>Wishlists ready</span>
+                </div>
+                {g.drawn && (
+                  <div className="stat">
+                    <strong>
+                      {g.seen ?? 0}/{g.count}
+                    </strong>
+                    <span>Matches viewed</span>
+                  </div>
+                )}
+                {!!g.redraws && (
+                  <div className="stat">
+                    <strong>{g.redraws}</strong>
+                    <span>Full redraws</span>
+                  </div>
+                )}
+              </div>
+
               {warnings(g.budget, g.roster).map((w) => (
                 <p key={w} role="alert">
                   {w}
                 </p>
               ))}
+
               <h3>Friend circle</h3>
               <div
                 className="circle"
-                style={{ height: Math.max(240, g.count * 32) }}
+                style={{ height: Math.max(240, Math.min(360, g.count * 34)) }}
               >
                 {g.roster.map((m, i) => {
                   const a = (i * 2 * Math.PI) / g.count;
@@ -376,25 +782,32 @@ function Home() {
                       key={m.id}
                       style={{
                         left: 50 + 38 * Math.sin(a) + "%",
-                        top: 50 - 40 * Math.cos(a) + "%",
+                        top: 50 - 38 * Math.cos(a) + "%",
                       }}
                     >
-                      {m.name.slice(0, 8)}
+                      {m.name.slice(0, 10)}
                     </span>
                   );
                 })}
               </div>
-              <small>Join order only · matches stay private</small>
+              <p className="muted" style={{ textAlign: "center" }}>
+                Join order only · matches stay private from the organizer
+              </p>
+
+              <h3>Roster</h3>
               {g.roster.map((m) => (
                 <div className="friend" key={m.id}>
                   <div>
-                    {m.name} · {amount(m.budget)}
-                    <br />
-                    {m.filled ? "✓ Wishlist ready" : "Waiting"}
+                    <strong>{m.name}</strong>
+                    <div className="friend-meta">
+                      {amount(m.budget)} ·{" "}
+                      {m.filled ? "✓ Wishlist ready" : "Waiting for wishlist"}
+                    </div>
                   </div>
                   <button
+                    className="danger"
                     onClick={() => {
-                      if (confirm("Remove " + m.name + " from this group?"))
+                      if (confirm(`Remove ${m.name} from this group?`))
                         void run("remove", { id: g.id, target: m.id });
                     }}
                   >
@@ -402,67 +815,159 @@ function Home() {
                   </button>
                 </div>
               ))}
+
+              {g.drawn && g.blocked && g.blocked.length > 0 && (
+                <div style={{ marginTop: 16 }}>
+                  <h3>Saved exclusions</h3>
+                  <div className="chips">
+                    {g.blocked.map((p) => (
+                      <span className="pill" key={p.join(":")}>
+                        {p
+                          .map((id) => g.roster!.find((m) => m.id === id)?.name ?? id)
+                          .join(" → ")}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {!g.drawn && g.count >= 2 && (
-                <section>
+                <div style={{ marginTop: 20 }}>
                   <h3>Forbidden pairs</h3>
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      const p = Array.from(
-                        new FormData(e.currentTarget).values(),
-                        String,
-                      );
+                      if (!giver || !receiver || giver === receiver) {
+                        setError("Choose two different friends for an exclusion.");
+                        return;
+                      }
                       if (
-                        p[0] !== p[1] &&
-                        !blocked.some((x) => x.join() === p.join())
-                      )
-                        block([...blocked, p]);
+                        !blocked.some(
+                          ([a, b]) => a === giver && b === receiver,
+                        )
+                      ) {
+                        setBlocked([...blocked, [giver, receiver]]);
+                      }
                     }}
                   >
-                    {["Giver", "Cannot give to"].map((k, i) => (
-                      <label key={k}>
-                        {k}
-                        <select name={k} defaultValue={g.roster![i].id}>
-                          {g.roster!.map((m) => (
+                    <div className="row">
+                      <label>
+                        Giver
+                        <select
+                          value={giver}
+                          onChange={(e) => setGiver(e.target.value)}
+                        >
+                          {g.roster.map((m) => (
                             <option value={m.id} key={m.id}>
                               {m.name}
                             </option>
                           ))}
                         </select>
                       </label>
-                    ))}
-                    <button>Add exclusion</button>
-                  </form>
-                  {blocked.map((p) => (
-                    <button
-                      key={p.join()}
-                      onClick={() => block(blocked.filter((x) => x !== p))}
-                    >
-                      {p
-                        .map((id) => g.roster!.find((m) => m.id === id)?.name)
-                        .join(" → ")}{" "}
-                      ×
+                      <label>
+                        Cannot give to
+                        <select
+                          value={receiver}
+                          onChange={(e) => setReceiver(e.target.value)}
+                        >
+                          {g.roster.map((m) => (
+                            <option value={m.id} key={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <button type="submit" className="secondary">
+                      Add exclusion
                     </button>
-                  ))}
-                  <p>
-                    Exclusions save with the draw. Add both directions to block
-                    a couple.
+                  </form>
+
+                  {blocked.length > 0 && (
+                    <div className="chips">
+                      {blocked.map((p) => (
+                        <button
+                          type="button"
+                          className="chip"
+                          key={p.join(":")}
+                          onClick={() =>
+                            setBlocked(blocked.filter((x) => x !== p))
+                          }
+                        >
+                          {p
+                            .map(
+                              (id) => g.roster!.find((m) => m.id === id)?.name,
+                            )
+                            .join(" → ")}{" "}
+                          ×
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <p className="muted">
+                    Exclusions save when you draw. Add both directions to block a
+                    couple from matching each other.
                   </p>
-                  <button onClick={() => run("draw", { id: g.id, blocked })}>
+                  <button
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "Draw names now? The invite code will close once matches are sealed.",
+                        )
+                      )
+                        void run("draw", { id: g.id, blocked });
+                    }}
+                  >
                     Draw names
                   </button>
-                </section>
+                </div>
               )}
-            </>
+            </section>
+          )}
+
+          {g.active && !g.host && (
+            <section>
+              <div className="leave-box">
+                <div>
+                  <strong>Need to drop out?</strong>
+                  <div className="muted">
+                    Remaining matches are repaired automatically with minimal
+                    changes.
+                  </div>
+                </div>
+                <button
+                  className="danger"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        `Leave "${g.name}"? This cannot be undone automatically.`,
+                      )
+                    )
+                      void run("leave", { id: g.id });
+                  }}
+                >
+                  Leave group
+                </button>
+              </div>
+            </section>
           )}
         </>
       )}
     </fieldset>
   );
 }
+
 createRoot(document.getElementById("root")!).render(
   <main>
-    <h1>Secret Santa, Sorted</h1>
+    <header className="hero">
+      <div>
+        <h1>Secret Santa, Sorted</h1>
+        <p className="hero-sub">
+          Privacy-first gift exchanges powered by AWS Lambda, DynamoDB &amp; KMS
+        </p>
+      </div>
+    </header>
     <App />
   </main>,
 );

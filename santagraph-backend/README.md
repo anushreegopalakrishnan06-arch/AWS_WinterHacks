@@ -9,7 +9,7 @@ Run from this directory using Python 3.11 or 3.12. No pip install required.
     python -B verify.py
     python local.py
 
-The SQLite simulator listens on http://127.0.0.1:8765/api. Only use fictional data. X-Demo is a freely chosen local identity, never accepted by the Lambda. The separate local web preview requires the frontend folder, omitted from the backend-only branch.
+The SQLite simulator listens on http://127.0.0.1:8765/api and serves the included web UI from `frontend/`. Only use fictional data. X-Demo is a freely chosen local identity, never accepted by the Lambda.
 
 PowerShell example
 

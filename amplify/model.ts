@@ -28,10 +28,11 @@ export function newGroup(owner: string, input: z.infer<typeof create>) {
     open: false,
   };
 }
+export const wishlist = z.array(z.string().trim().min(1).max(100)).min(3).max(5);
 export const member = z.object({
   name,
   budget,
-  wishlist: z.array(z.string().trim().min(1).max(100)).min(3).max(5),
+  wishlist,
 });
 export type Member = z.infer<typeof member> & { id: string };
 export function roster(ms: Member[]) {

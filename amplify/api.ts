@@ -13,12 +13,13 @@ import {
   create,
   newGroup,
   member,
+  wishlist,
   roster,
   type Member,
 } from "./model";
 import { drawMatching, splice, type Pair } from "./draw";
 import { seal, unseal, type Vault } from "./seal";
-import { randomInt } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const TableName = process.env.TABLE!;
 type Group = ReturnType<typeof newGroup> & {
@@ -26,6 +27,7 @@ type Group = ReturnType<typeof newGroup> & {
   members: Member[];
   blocked: Pair[];
   seen: string[];
+  everSeen?: string[];
   purchased?: string[];
   vault?: Vault;
   redraws: number;
@@ -49,6 +51,9 @@ const schema = z.discriminatedUnion("op", [
     blocked: z.array(z.tuple([uuid, uuid])).max(100),
   }),
   z.object({ op: z.literal("remove"), id: uuid, target: uuid }),
+  z.object({ op: z.literal("leave"), id: uuid }),
+  z.object({ op: z.literal("rotateCode"), id: uuid }),
+  z.object({ op: z.literal("wishlist"), id: uuid, wishlist }),
   z.object({ op: z.literal("purchase"), id: uuid, purchased: z.boolean(), version: z.number().int() }),
   z.object({ op: z.enum(["view", "reveal"]), id: uuid }),
 ]);
@@ -133,7 +138,13 @@ async function run(user: string, q: z.infer<typeof schema>) {
   const extra = [];
   let answer: unknown = { id };
   const opened = unlocked(g.open, g.revealAt);
-  if (q.op === "view")
+  if (q.op === "view") {
+    const hasRevealed = active && g.seen.includes(user);
+    const matchChanged =
+      active &&
+      !!g.vault &&
+      (g.everSeen?.includes(user) ?? false) &&
+      !hasRevealed;
     return {
       id,
       name: g.name,
@@ -141,19 +152,27 @@ async function run(user: string, q: z.infer<typeof schema>) {
       revealAt: g.revealAt,
       opened,
       active,
+      host,
       drawn: !!g.vault,
       count: ids.length,
       version: g.version,
+      hasRevealed,
+      matchChanged,
       purchased: g.purchased?.includes(user) ?? false,
+      ...(active
+        ? { myWishlist: g.members.find((m) => m.id === user)!.wishlist }
+        : {}),
       ...(host
         ? {
             code: g.code,
             roster: roster(g.members),
+            blocked: g.blocked,
             seen: g.seen.length,
             redraws: g.redraws,
           }
         : {}),
     };
+  }
   if (q.op === "join") {
     check(
       !active && !g.vault && ids.length < 50,
@@ -167,18 +186,38 @@ async function run(user: string, q: z.infer<typeof schema>) {
     );
     g.members.push({ ...q.input, id: user });
     if (!host) extra.push(link(g, user));
+  } else if (q.op === "wishlist") {
+    check(active, "Join this group first");
+    const me = g.members.find((m) => m.id === user)!;
+    me.wishlist = q.wishlist;
+  } else if (q.op === "rotateCode") {
+    check(
+      host && !g.vault,
+      "Only the organizer can rotate the code before the draw",
+    );
+    const oldCode = g.code;
+    const nextCode = randomBytes(8).toString("hex").toUpperCase();
+    g.code = nextCode;
+    extra.push(
+      { Delete: { TableName, Key: { pk: "J#" + oldCode } } },
+      put({ pk: "J#" + nextCode, id: g.id }),
+    );
+    answer = { id, code: nextCode };
   } else if (q.op === "draw") {
     check(
       host && !g.vault && ids.length >= 2,
       "Only the organizer can draw once with at least two friends",
     );
+    const uniqueBlocked = [
+      ...new Map(q.blocked.map((p) => [JSON.stringify(p), p] as const)).values(),
+    ];
     check(
-      q.blocked.every(
+      uniqueBlocked.every(
         ([a, b]) => a !== b && ids.includes(a) && ids.includes(b),
       ),
       "Check exclusions",
     );
-    g.blocked = q.blocked;
+    g.blocked = uniqueBlocked;
     let pairs: Pair[];
     try {
       pairs = drawMatching(ids, g.blocked, random);
@@ -196,10 +235,15 @@ async function run(user: string, q: z.infer<typeof schema>) {
     if (q.purchased) purchases.add(user);
     else purchases.delete(user);
     g.purchased = [...purchases];
-  } else if (q.op === "remove") {
-    check(host && ids.includes(q.target));
-    g.members = g.members.filter((m) => m.id !== q.target);
-    g.blocked = g.blocked.filter((p) => !p.includes(q.target));
+  } else if (q.op === "remove" || q.op === "leave") {
+    const target = q.op === "leave" ? user : q.target;
+    if (q.op === "leave") {
+      check(active && !host, "Organizer cannot leave the group");
+    } else {
+      check(host && ids.includes(target));
+    }
+    g.members = g.members.filter((m) => m.id !== target);
+    g.blocked = g.blocked.filter((p) => !p.includes(target));
     if (g.vault) {
       const old = await unseal(id, g.vault, ids);
       let result;
@@ -208,27 +252,34 @@ async function run(user: string, q: z.infer<typeof schema>) {
         // Derive restrictions in memory only. Never persist private edges as exclusions.
         const protectedEdges: Pair[] = [];
         for (const [giver,recipient] of old)
-          if (locked.has(giver) && giver !== q.target)
+          if (locked.has(giver) && giver !== target)
             for (const candidate of ids)
               if (candidate !== recipient) protectedEdges.push([giver,candidate]);
-        result = splice(old, q.target, [...g.blocked,...protectedEdges], random);
+        result = splice(old, target, [...g.blocked,...protectedEdges], random);
       } catch {
         throw new Problem(
           "Cannot remove without a valid remaining draw. No changes saved.",
         );
       }
       if (result.redraw) g.redraws++;
-      g.purchased = g.purchased?.filter(a => a !== q.target) ?? [];
+      g.purchased = g.purchased?.filter(a => a !== target) ?? [];
       const before = new Map(old);
       g.seen = g.seen.filter((a) =>
+        a !== target &&
         result.pairs.some(([x, y]) => x === a && before.get(x) === y),
       );
+      g.everSeen = g.everSeen?.filter((a) => a !== target);
       g.vault = await seal(id, result.pairs);
+    } else {
+      g.seen = g.seen.filter((a) => a !== target);
+      g.everSeen = g.everSeen?.filter((a) => a !== target);
+      g.purchased = g.purchased?.filter((a) => a !== target);
     }
-    if (q.target !== g.owner)
+    if (target !== g.owner)
       extra.push({
-        Delete: { TableName, Key: { pk: "U#" + q.target + "#" + id } },
+        Delete: { TableName, Key: { pk: "U#" + target + "#" + id } },
       });
+    if (q.op === "leave") answer = { id, left: true };
   } else {
     check(active && opened && g.vault, "Your match is sealed");
     const [[, receiver]] = await unseal(id, g.vault, [user]);
@@ -236,6 +287,7 @@ async function run(user: string, q: z.infer<typeof schema>) {
     answer = { name, wishlist };
     if (g.seen.includes(user)) return answer;
     g.seen.push(user);
+    if (!g.everSeen?.includes(user)) g.everSeen = [...(g.everSeen ?? []), user];
   }
   const version = g.version++;
   await db.send(

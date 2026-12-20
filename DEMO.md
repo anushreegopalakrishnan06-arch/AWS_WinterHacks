@@ -10,4 +10,4 @@ Prepare one host and four verified test accounts in separate browser profiles. U
 
 **1:45–2:25** Remove Ava and confirm. Her departure also removes the sole constraint, so the direct splice always works. Show the passing four-member API test that compares private results and verifies exactly one remaining giver changed. The host never gets a match list.
 
-**2:25–3:00** After the minute check, open a remaining friend’s reveal. Show Gobbo, the recipient and the three wishes. Return to the host and refresh to show the seen count.
+**2:25–3:00** After the minute check, open a remaining friend’s reveal. Show Gobbo, the recipient, the three wishes, and click **Mark gift purchased (lock match)**. Return to the host and refresh to show the seen count (and highlight `matchChanged` warnings after dropouts).

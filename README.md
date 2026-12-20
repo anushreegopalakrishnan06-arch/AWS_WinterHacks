@@ -10,14 +10,22 @@ Amplify Hosting → React + Vite + TypeScript → Amplify Auth → Cognito email
                        ↓ access token
              API Gateway HTTP API (JWT)
                        ↓ POST /exchange
-             Node.js 20 Lambda → KMS
+             Node.js 22 Lambda → KMS
                        ↓
                     DynamoDB ← unlock Lambda ← EventBridge (every minute)
 ```
 
 Amplify Gen 2 provisions the custom CDK stack through CloudFormation. IAM scopes the API to the exchange table, Users index and specified symmetric KMS key. The scheduled function has table scan and update permissions only and accepts no user operations. CloudWatch receives Lambda logs. Bedrock is omitted.
 
-One on-demand table keeps each small group's roster, directed exclusions, sealed assignments and seen status in a single versioned G# record. This lets one conditional transaction replace the entire draw without partial matches. Limits are 50 friends and 100 exclusions to stay below DynamoDB's item limit. J# points from a random code to a group. U# membership links support the eventually consistent Users index, so a new group may take a moment to appear. Per-user minute counters expire via TTL and limit joins to ten and draw attempts to three. The minute scan trades read cost for simplicity in small exchanges. The unlock write increments the version. The API checks server time too. Expect up to a minute plus scheduling and browser polling delay.
+One on-demand table keeps each small group's roster, directed exclusions, sealed assignments, purchase locks and seen/change status in a single versioned G# record. This lets one conditional transaction replace the entire draw without partial matches. Limits are 50 friends and 100 exclusions to stay below DynamoDB's item limit. J# points from a random code to a group (and can be rotated before drawing). U# membership links support the eventually consistent Users index, so a new group may take a moment to appear. Per-user minute counters expire via TTL and limit joins to ten and draw attempts to three. The minute scan trades read cost for simplicity in small exchanges. The unlock write increments the version. The API checks server time too. Expect up to a minute plus scheduling and browser polling delay.
+
+## Supported features
+
+- **Group management**: Create groups with budgets & scheduled reveal times, copy or rotate invite codes before drawing, join with 3–5 private wishlist items.
+- **Private wishlist editing**: Participants can view and update their own wishlist (`wishlist` op) without exposing it to the organizer or other members.
+- **Smart exclusions & draw**: Directed exclusion rules (deduplicated) with cycle + alternating-path fallback (`amplify/draw.ts`).
+- **Minimum-change dropout repair**: Both host removal (`remove`) and participant self-withdrawal (`leave`) preserve valid remaining assignments and alert affected givers (`matchChanged`) to re-check before buying.
+- **Purchase protection**: After revealing, participants can lock/unlock their match (`purchase` op with optimistic version check) so a later dropout cannot reassign a gift they already bought.
 
 ## Draw and dropout
 
@@ -33,10 +41,10 @@ KMS generates a fresh data key per assignment set. Each receiver ID is AES-256-G
 
 ## Local development
 
-Use Node 24 for tooling. Lambda targets the requested Node 20, which [AWS lists as deprecated](https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html). Recheck creation support before deployment.
+Use Node 22 or 24 for tooling. Lambda targets Node 22 (`NODEJS_22_X`) to match `sam-local.yaml`.
 
 ```bash
-npm ci
+npm install
 npm test
 npm run stress
 npm run build
@@ -86,4 +94,4 @@ git push origin "HEAD:refs/heads/$BRANCH" && {
 aws amplify list-jobs --app-id "$APP_ID" --branch-name "$BRANCH" --max-items 1
 ```
 
-The checked-in amplify.yml runs npm ci, then `npx ampx pipeline-deploy --branch "$AWS_BRANCH" --app-id "$AWS_APP_ID"` and builds dist for Hosting. Once successful, copy the API URL from the generated custom.api output for local use. No AWS deployment is required for unit tests.
+The checked-in amplify.yml runs `npm install --no-audit --no-fund`, then `npx ampx pipeline-deploy --branch "$AWS_BRANCH" --app-id "$AWS_APP_ID"` and builds dist for Hosting. Once successful, copy the API URL from the generated custom.api output for local use. No AWS deployment is required for unit tests.

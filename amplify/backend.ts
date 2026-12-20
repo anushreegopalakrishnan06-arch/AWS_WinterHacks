@@ -26,7 +26,7 @@ const client = UserPoolClient.fromUserPoolClientId(
 );
 const key = process.env.KEY_ARN!;
 const options = {
-  runtime: Runtime.NODEJS_20_X,
+  runtime: Runtime.NODEJS_22_X,
   timeout: Duration.seconds(25),
   environment: { TABLE: table.tableName },
   bundling: { externalModules: [] },

@@ -10,7 +10,7 @@ if not exist "%DEMO_DB_DIR%\DynamoDBLocal.jar" (
 )
 if not exist "node_modules\tsx" (
   echo Installing project dependencies...
-  call npm.cmd ci --ignore-scripts --no-audit --no-fund
+  call npm.cmd install --ignore-scripts --no-audit --no-fund
   if errorlevel 1 goto fail
 )
 if /i "%~1"=="--sam" (

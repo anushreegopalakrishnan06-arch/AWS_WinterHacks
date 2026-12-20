@@ -67,7 +67,7 @@ export function drawCycle(
     if (pairs.every((p) => !blocked.has(JSON.stringify(p)))) return pairs;
   }
   throw Error(
-    "No cycle found in 1,000 attempts. Review exclusions: " +
+    `No cycle found in ${attempts.toLocaleString("en-US")} attempts. Review exclusions: ` +
       forbiddenPairs.map((p) => p.join(" → ")).join(", "),
   );
 }
