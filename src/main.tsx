@@ -161,6 +161,50 @@ function App() {
     );
   }
 
+  if (isLocalDemo) {
+    const demoRoles = [
+      { key: "host", label: "🎅 Enter as Host (Organizer)", host: true },
+      { key: "maya", label: "🎁 Enter as Maya", host: false },
+      { key: "dev", label: "🎄 Enter as Dev", host: false },
+      { key: "sam", label: "⛄ Enter as Sam", host: false },
+      { key: "priya", label: "🌟 Enter as Priya", host: false },
+    ];
+    return (
+      <section className="card" style={{ textAlign: "center" }}>
+        {gobbo}
+        <h2>Pick a profile to explore</h2>
+        <p className="muted" style={{ marginTop: 0 }}>
+          Open different roles in separate browser tabs to test private reveals,
+          purchase locks &amp; dropout repairs.
+        </p>
+        <div className="role-grid">
+          {demoRoles.map((role) => (
+            <button
+              key={role.key}
+              type="button"
+              className={`role-btn ${role.host ? "host" : "pine"}`}
+              onClick={async () => {
+                setError("");
+                try {
+                  const r = await signIn({
+                    username: `${role.key}@test.local`,
+                    password: "demo",
+                  });
+                  if (r.isSignedIn) setMode("Home");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                }
+              }}
+            >
+              {role.label}
+            </button>
+          ))}
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </section>
+    );
+  }
+
   return (
     <form
       onSubmit={async (e) => {
@@ -191,45 +235,36 @@ function App() {
         }
       }}
     >
-      {!isLocalDemo && (
-        <div className="auth-tabs">
-          <button
-            type="button"
-            className={mode === "Sign in" ? "pine" : "secondary"}
-            onClick={() => {
-              setError("");
-              setMode("Sign in");
-            }}
-          >
-            Sign in
-          </button>
-          <button
-            type="button"
-            className={mode === "Sign up" ? "pine" : "secondary"}
-            onClick={() => {
-              setError("");
-              setMode("Sign up");
-            }}
-          >
-            Create account
-          </button>
-        </div>
-      )}
+      <div className="auth-tabs">
+        <button
+          type="button"
+          className={mode === "Sign in" ? "pine" : "secondary"}
+          onClick={() => {
+            setError("");
+            setMode("Sign in");
+          }}
+        >
+          Sign in
+        </button>
+        <button
+          type="button"
+          className={mode === "Sign up" ? "pine" : "secondary"}
+          onClick={() => {
+            setError("");
+            setMode("Sign up");
+          }}
+        >
+          Create account
+        </button>
+      </div>
       <h2>🎅 {mode}</h2>
-      {isLocalDemo && (
-        <p className="muted" style={{ marginTop: 0 }}>
-          Sign in with <code>host@test.local</code>, <code>maya@test.local</code>,{" "}
-          <code>dev@test.local</code>, <code>sam@test.local</code>, or{" "}
-          <code>priya@test.local</code> (password: <code>demo1234</code>).
-        </p>
-      )}
       <label>
         Email
         <input
           required
           type="email"
           autoComplete="email"
-          placeholder={isLocalDemo ? "host@test.local" : "you@example.com"}
+          placeholder="you@example.com"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />

@@ -626,6 +626,30 @@ img.gobbo {
   margin-bottom: 12px;
 }
 
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.role-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 16px;
+  font-size: 15px;
+}
+
+.role-btn.host {
+  grid-column: 1 / -1;
+  background: linear-gradient(135deg, var(--santa) 0%, var(--santa-dark) 100%);
+  font-size: 16px;
+  padding: 16px;
+}
+
 .leave-box {
   display: flex;
   justify-content: space-between;

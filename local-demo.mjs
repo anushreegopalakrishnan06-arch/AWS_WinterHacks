@@ -62,7 +62,7 @@ const bundle=await build({entryPoints:['src/main.tsx'],bundle:true,write:false,m
     b.onLoad({filter:/.*/,namespace:'local'},()=>({contents:aliases}));
   }}]});
 const players=new Map(['host','maya','dev','sam','priya'].map(name=>[name,randomUUID()]));
-const assets=new Map([['/', ['text/html; charset=utf-8',`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Secret Santa · Local</title><link rel="stylesheet" href="/app.css"><div style="padding:12px;text-align:center;background:#153e34;color:white">Local demo · DynamoDB Local · simulated sign-in and KMS<br>Use host@test.local, maya@test.local, dev@test.local, sam@test.local or priya@test.local with demo1234. Never enter real credentials.</div><div id="root"></div><script src="/app.js"></script>`]],
+const assets=new Map([['/', ['text/html; charset=utf-8',`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Secret Santa, Sorted · Local Demo</title><link rel="stylesheet" href="/app.css"><div style="margin-top:7px;padding:8px 12px;text-align:center;font:13px/1.4 system-ui,sans-serif;background:#0f4635;color:#fffdfa">Local demo · DynamoDB Local · simulated sign-in &amp; KMS — fictional data only</div><div id="root"></div><script src="/app.js"></script></html>`]],
   ['/gobbo.svg',['image/svg+xml',readFileSync('public/gobbo.svg')]]]);
 for(const f of bundle.outputFiles){
   const css=f.path.endsWith('.css');
