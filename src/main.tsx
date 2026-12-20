@@ -665,8 +665,12 @@ function Home() {
               <span className={`pill ${g.drawn ? "" : "santa"}`}>
                 {g.drawn ? "🔐 Draw sealed" : "⏳ Waiting for draw"}
               </span>
-              <span className={`pill ${g.opened ? "" : "gold"}`}>
-                {g.opened ? "🎉 Reveal open" : "🔒 Locked until reveal"}
+              <span className={`pill ${g.drawn && g.opened ? "" : "gold"}`}>
+                {!g.drawn
+                  ? "🎁 Draw pending"
+                  : g.opened
+                    ? "🎉 Reveal open"
+                    : "🔒 Locked until reveal"}
               </span>
               {g.host && <span className="pill santa">🎅 Organizer</span>}
               {g.active && g.purchased && (
@@ -689,11 +693,13 @@ function Home() {
                 Reveal time · {new Date(g.revealAt).toLocaleString()}
               </span>
               <h3>
-                {g.opened
-                  ? "🎄 It’s Reveal Time! Ho Ho Ho!"
-                  : secondsLeft
-                    ? `⏳ ${formatCountdown(secondsLeft)}`
-                    : "🔔 Waiting for the next minute check…"}
+                {!g.drawn && g.opened
+                  ? "🎅 Draw names to unlock reveals!"
+                  : g.opened
+                    ? "🎄 It’s Reveal Time! Ho Ho Ho!"
+                    : secondsLeft
+                      ? `⏳ ${formatCountdown(secondsLeft)}`
+                      : "🔔 Waiting for the next minute check…"}
               </h3>
             </div>
 
@@ -957,9 +963,11 @@ function Home() {
                     }}
                   >
                     <div className="row">
-                      <label>
+                      <label htmlFor="excl-giver">
                         Giver
                         <select
+                          id="excl-giver"
+                          name="giver"
                           value={giver}
                           onChange={(e) => setGiver(e.target.value)}
                         >
@@ -970,9 +978,11 @@ function Home() {
                           ))}
                         </select>
                       </label>
-                      <label>
+                      <label htmlFor="excl-receiver">
                         Cannot give to
                         <select
+                          id="excl-receiver"
+                          name="receiver"
                           value={receiver}
                           onChange={(e) => setReceiver(e.target.value)}
                         >

@@ -36,10 +36,8 @@ body {
 /* Candy-cane festive top stripe */
 body::before {
   content: "";
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
+  display: block;
+  width: 100%;
   height: 7px;
   background: repeating-linear-gradient(
     -45deg,
@@ -52,7 +50,6 @@ body::before {
     #fffdfa 40px,
     #fffdfa 52px
   );
-  z-index: 20;
   box-shadow: 0 2px 6px rgba(15, 70, 53, 0.15);
 }
 
@@ -422,6 +419,7 @@ button.chip {
   display: block;
   font-size: 24px;
   font-family: Georgia, serif;
+  font-variant-numeric: lining-nums tabular-nums;
   color: var(--santa-dark);
 }
 
@@ -628,9 +626,15 @@ img.gobbo {
 
 .role-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(2, 1fr);
   gap: 10px;
   margin-top: 14px;
+}
+
+@media (max-width: 420px) {
+  .role-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .role-btn {

@@ -62,8 +62,9 @@ const bundle=await build({entryPoints:['src/main.tsx'],bundle:true,write:false,m
     b.onLoad({filter:/.*/,namespace:'local'},()=>({contents:aliases}));
   }}]});
 const players=new Map(['host','maya','dev','sam','priya'].map(name=>[name,randomUUID()]));
-const assets=new Map([['/', ['text/html; charset=utf-8',`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Secret Santa, Sorted · Local Demo</title><link rel="stylesheet" href="/app.css"><div style="margin-top:7px;padding:8px 12px;text-align:center;font:13px/1.4 system-ui,sans-serif;background:#0f4635;color:#fffdfa">Local demo · DynamoDB Local · simulated sign-in &amp; KMS — fictional data only</div><div id="root"></div><script src="/app.js"></script></html>`]],
-  ['/gobbo.svg',['image/svg+xml',readFileSync('public/gobbo.svg')]]]);
+const assets=new Map([['/', ['text/html; charset=utf-8',`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" type="image/svg+xml" href="/gobbo.svg"><title>Secret Santa, Sorted · Local Demo</title><link rel="stylesheet" href="/app.css"><div style="padding:8px 12px;text-align:center;font:13px/1.4 system-ui,sans-serif;background:#0f4635;color:#fffdfa">Local demo · DynamoDB Local · simulated sign-in &amp; KMS — fictional data only</div><div id="root"></div><script src="/app.js"></script></html>`]],
+  ['/gobbo.svg',['image/svg+xml',readFileSync('public/gobbo.svg')]],
+  ['/favicon.ico',['image/svg+xml',readFileSync('public/gobbo.svg')]]]);
 for(const f of bundle.outputFiles){
   const css=f.path.endsWith('.css');
   assets.set(css?'/app.css':'/app.js',[css?'text/css':'application/javascript',f.contents]);
