@@ -31,8 +31,17 @@ Object.assign(process.env,{AWS_REGION:'ap-south-1',AWS_ACCESS_KEY_ID:'localDemo'
   AWS_EC2_METADATA_DISABLED:'true',AWS_ENDPOINT_URL_DYNAMODB:endpoint,AWS_ENDPOINT_URL_KMS:'http://127.0.0.1:1',
   AWS_IGNORE_CONFIGURED_ENDPOINT_URLS:'false',TABLE:'Exchange'+randomBytes(5).toString('hex')});
 const db=new DynamoDBClient({endpoint,maxAttempts:1});
-const {handler}=await import('./amplify/api.ts');
-const {handler:unlock}=await import('./amplify/timer.ts');
+const sam=process.argv.includes('--sam');
+const artifacts=resolve('node_modules/.cache/santa-sam');
+const {handler}=sam?require(artifacts+'/Exchange/api.js'):await import('./amplify/api.ts');
+const {handler:unlock}=sam?require(artifacts+'/Unlock/timer.js'):await import('./amplify/timer.ts');
+const event=sam?JSON.parse(readFileSync(artifacts+'/event.json','utf8')):{requestContext:{}};
+if(sam){
+  assert.equal(event.version,'2.0');
+  assert.equal(event.rawPath,'/exchange');
+  assert.equal(event.requestContext.http.method,'POST');
+  console.log('Running SAM-built Exchange and Unlock in Node with a SAM HTTP API v2 event');
+}
 const aliases=`
 export const Amplify={configure(){}};
 export async function signOut(){sessionStorage.removeItem('player')}
@@ -71,7 +80,7 @@ const server=createServer(async (req,res)=>{
     let body='';
     req.setEncoding('utf8');
     for await(const chunk of req){body+=chunk;if(body.length>32768)return res.writeHead(413).end('{}')}
-    const r=await handler({requestContext:{authorizer:{jwt:{claims:{sub,token_use:'access'}}}},body});
+    const r=await handler({...event,requestContext:{...event.requestContext,authorizer:{jwt:{claims:{sub,token_use:'access'}}}},body,isBase64Encoded:false});
     res.writeHead(r.statusCode,{'Content-Type':'application/json'}).end(r.body);
   }catch{res.writeHead(500).end('{}')}
 });
@@ -105,11 +114,20 @@ const names=['maya','dev','sam','priya'];
 for(const name of names)await call(name,'join',{code,input:{name,budget,wishlist:[name+' notebook','Mug','Scarf']}});
 console.log('Open '+url+' as host@test.local with demo1234. Select Winter friends.');
 if(test){
+  await call('unknown','list',{},401);
+  await call('host','create',{input:{name:'Invalid',budget:{...budget,min:999},revealAt:Date.now()+60000}},400);
+  await call('maya','draw',{id,blocked:[]},400);
+  await call('maya','remove',{id,target:players.get('dev')},400);
+  const participant=await call('maya','view',{id});
+  for(const field of ['code','roster','vault','blocked','members','wishlist'])assert.ok(!(field in participant));
+  await call('host','draw',{id,blocked:names.slice(1).map(n=>[players.get('maya'),players.get(n)])},400);
+  assert.equal((await call('host','view',{id})).drawn,false);
   assert.ok((await call('maya','list')).some(g=>g.id===id));
   await call('host','draw',{id,blocked:[[players.get('maya'),players.get('dev')]]});
   await call('maya','reveal',{id},400);
   const now=Date.now;
   try {Date.now=()=>now()+60000;await unlock()}finally{Date.now=now}
+  await call('maya','reveal',{id},400);
   // Both scheduled flag and server time must permit revealing.
   const original=Date.now;
   Date.now=()=>original()+60000;
@@ -119,8 +137,18 @@ if(test){
   assert.notEqual(first[0].name,'dev');
   assert.ok(first.every((m,i)=>m.name!==names[i]&&m.wishlist[0]===m.name+' notebook'));
   await call('host','reveal',{id},400);
+  const giver=names[first.findIndex(m=>m.name==='maya')];
+  const purchase=async(purchased,version,status=200)=>call(giver,'purchase',{id,purchased,version},status);
+  const version=(await call(giver,'view',{id})).version;
+  await purchase(true,version);
+  await purchase(false,version,400);
+  await call('host','remove',{id,target:players.get('maya')},400);
+  assert.equal((await call(giver,'reveal',{id})).name,'maya');
+  await purchase(false,(await call(giver,'view',{id})).version);
+  console.log('PASS: permissions, invalid budget, impossible draw, dual reveal checks, purchase locks and stale writes');
   await call('host','remove',{id,target:players.get('maya')});
   await call('maya','view',{id},400);
+  await call('maya','reveal',{id},400);
   const after=await reveal(names.slice(1));
   assert.equal(after.filter((v,i)=>v.name!==first[i+1].name).length,1);
   Date.now=original;

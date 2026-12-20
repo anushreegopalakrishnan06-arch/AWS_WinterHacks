@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set "DEMO_DB_DIR=%LOCALAPPDATA%\SantaGraphDemo\dynamo"
+if not defined DEMO_DB_DIR set "DEMO_DB_DIR=%LOCALAPPDATA%\SantaGraphDemo\dynamo"
 if not defined LOCALAPPDATA exit /b 1
 if not exist "%DEMO_DB_DIR%\DynamoDBLocal.jar" (
   echo Downloading free DynamoDB Local from AWS and checking SHA-256...
@@ -13,8 +13,12 @@ if not exist "node_modules\tsx" (
   call npm.cmd ci --ignore-scripts --no-audit --no-fund
   if errorlevel 1 goto fail
 )
+if /i "%~1"=="--sam" (
+  call Build-SAM.cmd
+  if errorlevel 1 goto fail
+)
 if exist "C:\Program Files\Java\jdk-25\bin\java.exe" set "DEMO_JAVA=C:\Program Files\Java\jdk-25\bin\java.exe"
-node --import tsx local-demo.mjs %1
+node --import tsx local-demo.mjs %*
 if errorlevel 1 goto fail
 exit /b 0
 :fail
