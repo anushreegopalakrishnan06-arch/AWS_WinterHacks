@@ -18,7 +18,7 @@ Friends join by invitation, share private wishlists, lock already-purchased gift
 | **🖥️ Main App (Local Demo)** | `http://127.0.0.1:5173` (via `Start-Demo.cmd` — DynamoDB Local) |
 | **🐍 Python App (Local Simulator)** | `http://127.0.0.1:8765` (via `python santagraph-backend/local.py`) |
 | **⚡ Vite Dev Server (with AWS)** | `http://localhost:5173` (via `npm run dev` after setting `.env.local`) |
-| **☁️ Live AWS Cloud URL** | *Not deployed yet from this local environment — follow [AWS Deployment](#-aws-deployment) to deploy to your AWS account.* |
+| **☁️ Live AWS Cloud URL** | *Not deployed yet from this local environment 
 
 ---
 
